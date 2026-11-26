@@ -1,0 +1,15 @@
+services:
+  clipper:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data        # your clips
+      - models:/models      # downloaded Whisper model (cached)
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+    restart: unless-stopped
+
+volumes:
+  models:
