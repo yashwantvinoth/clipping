@@ -11,7 +11,7 @@ WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "base")
 WHISPER_DEVICE = os.environ.get("WHISPER_DEVICE", "auto")  # auto / cpu / cuda
 WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE", "default")
 
-MAX_VIDEO_MINUTES = float(os.environ.get("MAX_VIDEO_MINUTES", "180"))
+MAX_VIDEO_MINUTES = float(os.environ.get("MAX_VIDEO_MINUTES", "360"))
 DOWNLOAD_MAX_HEIGHT = int(os.environ.get("DOWNLOAD_MAX_HEIGHT", "1080"))
 
 # Optional: if set, the app asks for this password before it can be used.
@@ -20,6 +20,6 @@ ACCESS_TOKEN = os.environ.get("ACCESS_TOKEN", "").strip()
 # Optional: path to a cookies.txt file for yt-dlp (helps if YouTube blocks downloads).
 YTDLP_COOKIES = os.environ.get("YTDLP_COOKIES", "").strip()
 
-CAPTION_FONT = os.environ.get("CAPTION_FONT", "DejaVu Sans")
+CAPTION_FONT = os.environ.get("CAPTION_FONT", "DejaVu Sans")  # bundled in app/fonts
 
 JOBS_DIR.mkdir(parents=True, exist_ok=True)

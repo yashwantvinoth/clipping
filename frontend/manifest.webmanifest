@@ -1,7 +1,7 @@
 {
   "name": "Clipper",
   "short_name": "Clipper",
-  "description": "Paste a video link, get short vertical clips with captions.",
+  "description": "Auto-clip channels and streamers, review, post and track stats.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

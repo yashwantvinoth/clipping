@@ -4,7 +4,7 @@ from typing import Callable
 
 import yt_dlp
 
-from . import config
+from . import config, settings
 
 
 class DownloadError(Exception):
@@ -53,9 +53,10 @@ def download(url: str, out_dir: Path, progress: Callable[[float], None]) -> tupl
     duration = info.get("duration") or 0
     if info.get("is_live"):
         raise DownloadError("Live streams can't be clipped until they finish.")
-    if duration and duration > config.MAX_VIDEO_MINUTES * 60:
+    max_min = float(settings.get("max_video_minutes"))
+    if duration and duration > max_min * 60:
         raise DownloadError(
-            f"Video is {duration / 60:.0f} min long; the limit is {config.MAX_VIDEO_MINUTES:.0f} min."
+            f"Video is {duration / 60:.0f} min long; the limit is {max_min:.0f} min."
         )
 
     try:

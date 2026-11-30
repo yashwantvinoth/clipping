@@ -1,0 +1,79 @@
+"""User-editable settings (stored in the database; env vars override)."""
+import json
+import os
+
+from . import db
+
+DEFAULTS: dict = {
+    "access_token": "",
+    "public_url": "",
+    "whisper_model": "base",
+    "max_video_minutes": 360,
+    "min_video_minutes": 3,
+    "poll_minutes": 10,
+    "automation_enabled": True,
+    "posting_gap_minutes": 90,
+    "posting_start_hour": 9,
+    "posting_end_hour": 23,
+    "daily_cap_youtube": 5,
+    "daily_cap_tiktok": 10,
+    "daily_cap_instagram": 15,
+    "default_hashtags": "#shorts #viral #fyp",
+    "google_client_id": "",
+    "google_client_secret": "",
+    "tiktok_client_key": "",
+    "tiktok_client_secret": "",
+    "instagram_app_id": "",
+    "instagram_app_secret": "",
+    "caption_style": "yellow",
+}
+SECRET_KEYS = {"access_token", "google_client_secret", "tiktok_client_secret", "instagram_app_secret"}
+ENV = {"access_token": "ACCESS_TOKEN", "whisper_model": "WHISPER_MODEL", "public_url": "PUBLIC_URL",
+       "max_video_minutes": "MAX_VIDEO_MINUTES"}
+
+
+def get(key: str):
+    env = ENV.get(key)
+    if env and os.environ.get(env, "").strip():
+        val = os.environ[env].strip()
+        return type(DEFAULTS[key])(val) if not isinstance(DEFAULTS[key], bool) else val.lower() in ("1", "true", "yes")
+    raw = db.scalar("SELECT value FROM settings WHERE key=?", (key,))
+    if raw is None:
+        return DEFAULTS.get(key)
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return raw
+
+
+def set_many(values: dict) -> None:
+    for k, v in values.items():
+        if k not in DEFAULTS:
+            continue
+        d = DEFAULTS[k]
+        if isinstance(d, bool):
+            v = bool(v)
+        elif isinstance(d, int):
+            v = int(float(v))
+        elif isinstance(d, float):
+            v = float(v)
+        else:
+            v = str(v).strip()
+        if k == "public_url":
+            v = v.rstrip("/")
+        db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (k, json.dumps(v)))
+
+
+def public() -> dict:
+    """Settings for the UI. Secrets are reported as set/unset, never returned."""
+    out = {}
+    for k in DEFAULTS:
+        v = get(k)
+        out[k] = bool(v) if k in SECRET_KEYS else v
+    out["env_locked"] = [k for k, e in ENV.items() if os.environ.get(e, "").strip()]
+    return out
+
+
+def base_url() -> str:
+    return (get("public_url") or "http://localhost:8000").rstrip("/")

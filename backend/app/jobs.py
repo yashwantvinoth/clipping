@@ -28,6 +28,7 @@ def _save(job: dict) -> None:
 
 
 def load_all() -> None:
+    _jobs.clear()
     for f in config.JOBS_DIR.glob("*/job.json"):
         try:
             job = json.loads(f.read_text())
@@ -66,9 +67,10 @@ def get(job_id: str) -> dict | None:
         return json.loads(json.dumps(j)) if j else None
 
 
-def list_jobs() -> list[dict]:
+def list_jobs(limit: int | None = None) -> list[dict]:
     with _lock:
-        return sorted((json.loads(json.dumps(j)) for j in _jobs.values()), key=lambda j: -j["created"])
+        out = sorted((json.loads(json.dumps(j)) for j in _jobs.values()), key=lambda j: -j["created"])
+    return out[:limit] if limit else out
 
 
 def update(job_id: str, persist: bool = True, **fields) -> None:
@@ -101,11 +103,18 @@ def _run(job_id: str) -> None:
     job = get(job_id)
     if job is None:
         return
+    from . import queue
+
     try:
         run_pipeline(job_id, job["url"], job["options"])
+        queue.on_job_done(job_id)
     except Cancelled:
         shutil.rmtree(job_dir(job_id), ignore_errors=True)
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
         msg = str(e).strip() or e.__class__.__name__
         update(job_id, status="error", error=msg[:600], stage="Failed")
+        try:
+            queue.on_job_failed(job_id, msg)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()

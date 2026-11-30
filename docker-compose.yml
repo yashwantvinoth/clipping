@@ -9,6 +9,7 @@ services:
     environment:
       WHISPER_MODEL: ${WHISPER_MODEL:-base}
       ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     restart: unless-stopped
 
 volumes:

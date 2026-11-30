@@ -1,8 +1,11 @@
 """Cut, reframe, caption and encode a single clip with ffmpeg."""
+import shutil
 from pathlib import Path
 
 from .media import run
 from .reframe import OUT_H, OUT_W, Layout, crop_x_expr
+
+FONTS_DIR = Path(__file__).resolve().parent / "fonts"
 
 
 def video_filter(layout: Layout, src_w: int, src_h: int, captions: bool) -> str:
@@ -23,7 +26,7 @@ def video_filter(layout: Layout, src_w: int, src_h: int, captions: bool) -> str:
             f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
         )
     if captions:
-        chain += ",ass=captions.ass"
+        chain += ",ass=captions.ass:fontsdir=fonts"
     return chain + "[v]"
 
 
@@ -32,6 +35,9 @@ def render_clip(src: Path, out_dir: Path, name: str, start: float, end: float, l
     out_dir.mkdir(parents=True, exist_ok=True)
     if captions_ass:
         (out_dir / "captions.ass").write_text(captions_ass, encoding="utf-8")
+        fonts = out_dir / "fonts"
+        if not fonts.exists():
+            shutil.copytree(FONTS_DIR, fonts)
     out = out_dir / f"{name}.mp4"
     thumb = out_dir / f"{name}.jpg"
     cmd = [
@@ -50,4 +56,5 @@ def render_clip(src: Path, out_dir: Path, name: str, start: float, end: float, l
          thumb.name], cwd=out_dir)
     if captions_ass:
         (out_dir / "captions.ass").unlink(missing_ok=True)
+        shutil.rmtree(out_dir / "fonts", ignore_errors=True)
     return out, thumb

@@ -1,0 +1,100 @@
+import { del, get, openExternal, patch, post, put } from "../api.js";
+import { refreshBadges } from "../app.js";
+import { PLATFORM, avatar, closeModal, confirmBox, copy, field, h, modal, num, seg, toast } from "../ui.js";
+
+const KEYS = {
+  youtube: [["google_client_id", "Client ID"], ["google_client_secret", "Client secret"]],
+  tiktok: [["tiktok_client_key", "Client key"], ["tiktok_client_secret", "Client secret"]],
+  instagram: [["instagram_app_id", "Instagram app ID"], ["instagram_app_secret", "Instagram app secret"]],
+};
+const NOTES = {
+  youtube: "Until Google approves your app (a free audit), YouTube makes every upload private. You can switch them to public yourself in YouTube Studio.",
+  tiktok: "Until TikTok approves your app, posts go up as “Only me”. You can choose Drafts instead, then tap Post in TikTok.",
+  instagram: "Needs a Business or Creator Instagram account. Works for your own account right away.",
+};
+
+export async function render(root) {
+  async function draw() {
+    const [accounts, platforms, settings] = await Promise.all([get("/api/accounts"), get("/api/platforms"), get("/api/settings")]);
+    root.replaceChildren(...Object.keys(PLATFORM).filter((p) => p !== "twitch").map((p) => section(p, platforms[p], accounts.filter((a) => a.platform === p), settings)));
+    refreshBadges();
+  }
+
+  function section(p, info, accts, settings) {
+    const link = h("button", { class: "primary-sm", onclick: () => start(p, info) }, accts.length ? "+ Link another" : "Link account");
+    return h("section", { class: "card" },
+      h("div", { class: "card-head" }, h("h2", {}, h("span", { class: `pdot p-${p}` }), PLATFORM[p].name),
+        info.configured ? link : h("button", { class: "ghost sm", onclick: () => setup(p, info, settings) }, "Set up")),
+      !info.configured ? h("p", { class: "muted small" }, `To post to ${PLATFORM[p].name}, first add your free developer app keys. Tap Set up for step-by-step help.`) : null,
+      accts.length ? h("ul", { class: "list" }, accts.map((a) => row(a))) : info.configured ? h("p", { class: "muted small" }, "No accounts linked yet.") : null,
+      info.configured ? h("div", { class: "row" }, h("button", { class: "link sm", onclick: () => setup(p, info, settings) }, "Developer app settings")) : null,
+      h("p", { class: "hint" }, NOTES[p]));
+  }
+
+  function row(a) {
+    const kids = [avatar(a.avatar, a.name),
+      h("div", { class: "grow" }, h("b", {}, a.name, a.handle ? h("span", { class: "muted" }, " " + a.handle) : null),
+        h("div", { class: "muted small" }, `${num(a.followers)} followers · ${num(a.posts)} posts · ${num(a.views)} views`),
+        a.status === "reauth" ? h("div", { class: "small error" }, "Needs re-linking: " + (a.error || "access expired")) : null,
+        a.private_posts ? h("div", { class: "small warn-text" }, `${a.private_posts} post${a.private_posts > 1 ? "s" : ""} went up private (app not approved yet)`) : null)];
+    const actions = h("div", { class: "row wrap" });
+    if (a.platform === "tiktok") {
+      actions.append(seg([["direct", "Post"], ["draft", "Drafts"]], (a.data || {}).mode || "direct", async (m) => {
+        await patch(`/api/accounts/${a.id}`, { mode: m }); toast(m === "draft" ? "Clips will go to your TikTok drafts" : "Clips will be posted directly");
+      }));
+    }
+    if (a.status === "reauth") actions.append(h("button", { class: "primary-sm", onclick: () => start(a.platform, { configured: true }) }, "Re-link"));
+    actions.append(
+      h("button", { class: "ghost sm", onclick: async () => { try { await post(`/api/accounts/${a.id}/refresh`); toast("Updated"); draw(); } catch (e) { toast(e.message); } } }, "Refresh"),
+      h("button", { class: "ghost sm danger-text", onclick: async () => {
+        if (await confirmBox(`Unlink ${a.name}? Scheduled posts to it are cancelled. Already-posted clips stay up.`, "Unlink", true)) { await del(`/api/accounts/${a.id}`); draw(); }
+      } }, "Unlink"));
+    return h("li", { class: "account-row" }, h("div", { class: "row grow-row" }, ...kids), actions);
+  }
+
+  async function start(p, info) {
+    try {
+      const { url } = await post(`/api/oauth/${p}/start`);
+      openExternal(url);
+      modal(h("div", { class: "stack" }, h("h2", {}, `Linking ${PLATFORM[p].name}…`),
+        h("p", { class: "muted" }, "Finish signing in on the page that opened. Then come back here."),
+        h("button", { class: "primary", onclick: () => { closeModal(); draw(); } }, "I'm done")));
+    } catch (e) { toast(e.message); }
+  }
+
+  function setup(p, info, settings) {
+    const inputs = KEYS[p].map(([k, label]) => [k, h("input", { class: "input", type: k.includes("secret") ? "password" : "text", autocomplete: "off",
+      placeholder: k.includes("secret") && settings[k] ? "•••••• (saved, type to replace)" : "", value: !k.includes("secret") ? settings[k] || "" : "" }), label]);
+    const steps = {
+      youtube: ["Go to console.cloud.google.com and create a project (free).", "APIs & Services → Library → enable “YouTube Data API v3”.",
+        "OAuth consent screen → External → add your Google account as a test user, then Publish the app (so access doesn't expire after 7 days).",
+        "Credentials → Create credentials → OAuth client ID → Web application. Add the redirect URI below.", "Paste the Client ID and secret here."],
+      tiktok: ["Go to developers.tiktok.com, log in and create an app.", "Add the products “Login Kit” and “Content Posting API” (turn on Direct Post).",
+        "Add the scopes user.info.basic, user.info.stats, video.publish, video.upload, video.list.", "Set the redirect URI below (it must be https).", "Paste the Client key and secret here."],
+      instagram: ["Switch your Instagram to a Professional (Business or Creator) account in the Instagram app.", "Go to developers.facebook.com → My Apps → Create app → Other → Business.",
+        "Add the “Instagram” product → API setup with Instagram login. Add your Instagram account as a tester and accept the invite in Instagram (Settings → Website permissions → Apps).",
+        "Under “Set up Instagram business login”, add the redirect URI below.", "Paste the Instagram app ID and secret here (not the Facebook app ID)."],
+    }[p];
+    const err = h("p", { class: "error", hidden: true });
+    modal(h("form", { class: "stack", onsubmit: async (e) => {
+      e.preventDefault();
+      const body = {};
+      for (const [k, el] of inputs) if (el.value.trim()) body[k] = el.value.trim();
+      try { await put("/api/settings", body); closeModal(); toast("Saved"); draw(); } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    } },
+    h("h2", {}, `Set up ${PLATFORM[p].name}`),
+    h("ol", { class: "steps" }, steps.map((s) => h("li", {}, s))),
+    h("div", { class: "field" }, h("span", { class: "field-label" }, "Redirect URI"),
+      h("div", { class: "row" }, h("code", { class: "code grow" }, info.redirect_uri), h("button", { type: "button", class: "ghost sm", onclick: () => copy(info.redirect_uri) }, "Copy"))),
+    info.needs_https ? h("p", { class: "small warn-text" }, `${PLATFORM[p].name} only accepts https addresses. Set up phone access in Settings first, so this becomes an https address.`) : null,
+    inputs.map(([, el, label]) => field(label, el)),
+    err,
+    h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: closeModal }, "Cancel"), h("button", { class: "primary-sm", type: "submit" }, "Save"))));
+  }
+
+  await draw();
+  const onFocus = () => draw().catch(() => {});
+  window.addEventListener("focus", onFocus);
+  return () => window.removeEventListener("focus", onFocus);
+}
+

@@ -4,3 +4,7 @@ __pycache__/
 data/
 .env
 .pytest_cache/
+dist/
+build/
+.venv-build/
+desktop/ffmpeg/

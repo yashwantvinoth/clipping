@@ -1,6 +1,6 @@
 // Caches the app shell so it opens instantly. API calls and clips always go to the network.
-const CACHE = "clipper-v1";
-const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png"];
+const CACHE = "clipper-v2";
+const SHELL = ["/", "/index.html", "/styles.css", "/js/app.js", "/js/ui.js", "/js/api.js", "/js/chart.js", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

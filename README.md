@@ -1,105 +1,111 @@
 # Clipper
 
-A free phone app: paste a YouTube link and get vertical, captioned short clips ready for
-TikTok, YouTube Shorts and Instagram Reels.
+Pick YouTube channels and Twitch streamers. Whenever they upload a video or finish a stream,
+Clipper cuts it into vertical, captioned short clips. You approve them from your phone, and
+Clipper posts them to **YouTube Shorts, TikTok and Instagram Reels** on a schedule and tracks
+how they do.
 
-No subscriptions, no watermarks, no paid APIs. It uses the same free, open-source tools the
-paid clippers are built on:
+- **Windows app:** the engine plus the full dashboard. Runs in the tray so it keeps working.
+- **iPhone app:** the same dashboard as a home-screen app, from anywhere.
+- **Free:** open-source tools, the official platform APIs, no subscriptions or watermarks.
 
-| Step | Tool |
+## What it does
+
+| | |
 |---|---|
-| Download the video | [yt-dlp](https://github.com/yt-dlp/yt-dlp) |
-| Transcribe speech (word-level timing) | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), runs on your machine |
-| Pick the best moments | Built-in scorer: hooks, questions, pace, audio energy, clean endings |
-| Crop to 9:16 and follow the speaker | OpenCV face tracking (blurred-background layout when there's no face) |
-| Animated word-by-word captions and encoding | ffmpeg + libass |
+| **Channels** | Watch YouTube channels and Twitch streamers. New uploads (and finished streams) are clipped automatically. The back catalogue is skipped, and so are Shorts and live streams until they end. |
+| **Clipping** | Downloads the video, transcribes it on your PC, picks the best moments (hooks, questions, pace, energy), crops to 9:16 following the speaker's face, and adds animated word-by-word captions. |
+| **Review** | Every clip waits for your OK. Watch it, edit the title and caption, pick accounts, then approve, post now, or reject. Turn on auto-post for channels you trust. |
+| **Schedule** | Approved clips are spread out: a gap between posts, posting hours and a daily cap per platform. Failed posts retry automatically. |
+| **Accounts** | Link several YouTube, TikTok and Instagram accounts. Tokens renew automatically. You're told when an account needs re-linking. |
+| **Stats** | Views per day by platform, top clips, best channels to clip, follower growth. Refreshed every 3 hours. |
+| **Activity** | A log of everything Clipper did and why anything failed. |
 
-## How it works
+## Get started
 
-The **app** is an installable web app (PWA) you add to your phone's home screen. The
-**engine** runs on your computer, because cutting video is too heavy for a phone. Your phone
-talks to your computer over Wi‑Fi, or over the internet if you set up a tunnel (see below).
+1. **Install the Windows app:** download `Clipper-Setup.exe` (see [Building](#building-the-windows-app))
+   and run it. Windows may show "Windows protected your PC" because the app isn't code-signed:
+   click **More info → Run anyway**.
+2. **Follow the checklist on the Home screen:**
+   1. Set a password (Settings).
+   2. Set up phone access with free Tailscale Funnel: [docs/SETUP-PHONE.md](docs/SETUP-PHONE.md).
+   3. Create your free developer apps:
+      [YouTube](docs/SETUP-YOUTUBE.md) · [TikTok](docs/SETUP-TIKTOK.md) · [Instagram](docs/SETUP-INSTAGRAM.md).
+   4. Link your accounts (Accounts).
+   5. Add channels or streamers (Channels).
+3. **On your iPhone**, open your Tailscale address in Safari → Share → **Add to Home Screen**.
 
-## 1. Start the engine on your computer
+### Know before you go
 
-Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then in this folder:
+- **YouTube and TikTok posts are private until each platform approves your developer app.**
+  Google and TikTok both offer a free review. Until then, YouTube uploads are private (switch
+  them to public in YouTube Studio) and TikTok posts are "Only me" (or use Drafts mode and
+  tap Post in TikTok). Instagram works publicly right away for your own account.
+- **The PC must stay on.** Clipper stops it from sleeping while automation is on.
+- **Only clip content you have the rights to use**, or that a clipping campaign allows.
+  Reposting other people's videos without permission gets accounts struck or banned.
+- Keep **review on** at first. Platforms can throttle accounts that post lots of
+  near-identical content automatically.
 
-```bash
-docker compose up -d --build
+## Building the Windows app
+
+**Automatically:** every push to GitHub runs `.github/workflows/windows-app.yml`, which tests,
+builds and smoke-tests the app on Windows, then uploads **Clipper-Setup** as a download on the
+Actions run. Pushing a tag like `v2.0.0` also attaches it to a GitHub Release.
+
+**On your own PC:** install Python 3.12 and Inno Setup 6, then in PowerShell from this folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\build_windows.ps1
 ```
 
-The first run downloads the Whisper model (about 150 MB for `base`). Open
-<http://localhost:8000> on the computer to check it's working.
+The result is `dist\Clipper-Setup.exe`.
 
-<details>
-<summary>Without Docker</summary>
-
-Needs Python 3.10+ and ffmpeg installed.
+## Run without the Windows app (Docker / Linux / Mac)
 
 ```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+docker compose up -d --build          # then open http://localhost:8000
 ```
-</details>
 
-## 2. Open it on your phone
-
-**Same Wi‑Fi:** find your computer's local IP (e.g. `192.168.1.20`) and open
-`http://192.168.1.20:8000` on your phone.
-
-**Anywhere, and the best install experience:** phones only fully install web apps over
-HTTPS. A free Cloudflare quick tunnel gives you an HTTPS link:
+Or with Python 3.10+ and ffmpeg installed:
 
 ```bash
-cloudflared tunnel --url http://localhost:8000
+cd backend && pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-
-It prints a `https://….trycloudflare.com` address. Open that on your phone. Because anyone
-with the link could use it, set a password first: run `ACCESS_TOKEN=yourpassword docker compose up -d`.
-
-Then add it to your home screen:
-- **iPhone (Safari):** Share button → *Add to Home Screen*
-- **Android (Chrome):** ⋮ menu → *Install app*
-
-On Android, once it's installed over HTTPS, **Clipper appears in the Share menu**. In the
-YouTube app, tap *Share → Clipper* and the link is filled in for you.
-
-## Using it
-
-1. Paste a link (or share it from YouTube).
-2. Choose clip length, how many clips, and captions on or off.
-3. Tap **Make clips**. A 30-minute video takes a few minutes on a normal laptop.
-4. Watch each clip, then **Share** it straight to TikTok, Instagram and so on, or **Save** it.
 
 ## Settings
 
-Set these as environment variables (e.g. `WHISPER_MODEL=small docker compose up -d`):
+Most settings are in the app (Settings). These environment variables override them:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `WHISPER_MODEL` | `base` | `tiny`, `base`, `small`, `medium`, `large-v3`. Bigger means more accurate captions but slower. |
-| `ACCESS_TOKEN` | *(empty)* | Password for the app. Set this if you expose it to the internet. |
-| `MAX_VIDEO_MINUTES` | `180` | Rejects longer videos. |
-| `DOWNLOAD_MAX_HEIGHT` | `1080` | Max source quality. |
-| `YTDLP_COOKIES` | *(empty)* | Path to a `cookies.txt` if YouTube starts blocking downloads ("Sign in to confirm you're not a bot"). |
-| `WHISPER_DEVICE` | `auto` | Set `cuda` to use an NVIDIA GPU. |
+| `ACCESS_TOKEN` | *(empty)* | Password for the app |
+| `PUBLIC_URL` | *(empty)* | Your https address (used for sign-in return addresses) |
+| `WHISPER_MODEL` | `base` | `tiny` / `base` / `small` / `medium` / `large-v3` |
+| `MAX_VIDEO_MINUTES` | `360` | Skip longer videos |
+| `YTDLP_COOKIES` | *(empty)* | Path to a `cookies.txt` if YouTube blocks downloads |
+| `WHISPER_DEVICE` | `auto` | `cuda` to use an NVIDIA GPU |
+| `CLIPPER_PORT` | `8000` | Port (Windows app) |
 
-## Troubleshooting
+Your data (clips, database, models) is stored in `%LOCALAPPDATA%\Clipper` on Windows, or in `./data` otherwise.
 
-- **"Download failed" / bot check:** update yt-dlp (`docker compose build --no-cache`), or
-  export your YouTube cookies to `cookies.txt` and set `YTDLP_COOKIES`.
-- **Slow:** use `WHISPER_MODEL=tiny`, shorter videos, or a computer with an NVIDIA GPU.
-- **Captions misspell words:** try `WHISPER_MODEL=small`.
+## Project layout
 
-Only clip content you have the rights to use, or that a clipping campaign allows.
+```
+backend/app/        engine: API (main.py), clipping pipeline, watchers (sources.py),
+                    review queue & scheduling (queue.py), automation (scheduler.py),
+                    stats, platform integrations (platforms/)
+frontend/           the dashboard (installable web app used by Windows and iPhone)
+desktop/            Windows wrapper (window + tray), PyInstaller spec, installer script
+docs/               setup guides
+```
 
 ## Development
 
 ```bash
-cd backend && pip install -r requirements.txt pytest httpx
+cd backend && pip install -r requirements.txt pytest
 python -m pytest -q
 ```
 
-Tests fake the download and transcription steps, so they run offline.
+Tests fake YouTube, Whisper and the social platforms, so they run offline.

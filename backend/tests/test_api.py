@@ -1,4 +1,4 @@
-"""Runs the whole app with the network bits (YouTube download, Whisper) faked."""
+"""Runs the whole app with the network bits (YouTube download, Whisper, platform APIs) faked."""
 import importlib
 import shutil
 import time
@@ -10,13 +10,14 @@ from tests.conftest import fake_words
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch, wide_video):
+def app_env(tmp_path, monkeypatch, wide_video):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CLIPPER_NO_SCHEDULER", "1")
     from app import config
     importlib.reload(config)
-    from app import jobs, pipeline
-    importlib.reload(jobs)
-    importlib.reload(pipeline)
+    from app import db, jobs, main, pipeline, queue, scheduler, settings, sources
+    for m in (jobs, pipeline):
+        importlib.reload(m)
 
     def fake_download(url, out_dir, progress):
         dst = out_dir / "source.mp4"
@@ -26,9 +27,15 @@ def client(tmp_path, monkeypatch, wide_video):
 
     monkeypatch.setattr(pipeline, "download", fake_download)
     monkeypatch.setattr(pipeline, "transcribe", lambda wav, progress: (fake_words(12), "en"))
-    from app import main
     importlib.reload(main)
-    return TestClient(main.app)
+    with TestClient(main.app) as c:
+        yield {"client": c, "db": db, "jobs": jobs, "queue": queue, "scheduler": scheduler,
+               "settings": settings, "sources": sources, "main": main}
+
+
+@pytest.fixture()
+def client(app_env):
+    return app_env["client"]
 
 
 def wait_done(client, job_id, timeout=120):
@@ -36,6 +43,7 @@ def wait_done(client, job_id, timeout=120):
     while time.time() < end:
         j = client.get(f"/api/jobs/{job_id}").json()
         if j["status"] in ("done", "error"):
+            time.sleep(0.3)  # let the queue hook finish
             return j
         time.sleep(0.5)
     raise AssertionError("timed out")
@@ -58,8 +66,16 @@ def test_full_flow(client):
     d = client.get(c["video"] + "?download=1")
     assert "attachment" in d.headers["content-disposition"]
     assert client.get(c["thumb"]).status_code == 200
+
+    # Clips land in the review queue.
+    q = client.get("/api/clips?status=pending").json()
+    assert q["total"] == len(j["clips"])
+    assert q["items"][0]["video"].startswith("/files/")
+    assert "#shorts" in q["items"][0]["caption"]
+
     assert client.delete(f"/api/jobs/{job['id']}").status_code == 200
     assert client.get(f"/api/jobs/{job['id']}").status_code == 404
+    assert client.get("/api/clips?status=pending").json()["total"] == 0
 
 
 def test_bad_url(client):
@@ -69,3 +85,33 @@ def test_bad_url(client):
 
 def test_file_path_guard(client):
     assert client.get("/files/abc/../../etc/passwd").status_code == 404
+
+
+def test_password(app_env):
+    c, s = app_env["client"], app_env["settings"]
+    s.set_many({"access_token": "hunter2"})
+    assert c.get("/api/overview").status_code == 401
+    assert c.get("/api/overview", headers={"X-Access-Token": "nope"}).status_code == 401
+    assert c.get("/api/overview", headers={"X-Access-Token": "hunter2"}).status_code == 200
+    assert c.get("/api/health").json()["auth"] is True
+    # Secrets are never sent back.
+    st = c.get("/api/settings?token=hunter2").json()
+    assert st["access_token"] is True
+
+
+def test_settings_roundtrip(client):
+    r = client.put("/api/settings", json={"posting_gap_minutes": "45", "google_client_id": "abc",
+                                          "google_client_secret": "shh", "public_url": "https://x.ts.net/"})
+    st = r.json()
+    assert st["posting_gap_minutes"] == 45 and st["google_client_id"] == "abc"
+    assert st["google_client_secret"] is True and st["public_url"] == "https://x.ts.net"
+    p = client.get("/api/platforms").json()
+    assert p["youtube"]["configured"] and p["youtube"]["redirect_uri"] == "https://x.ts.net/api/oauth/youtube/callback"
+    assert not p["tiktok"]["configured"]
+
+
+def test_overview_and_stats_empty(client):
+    o = client.get("/api/overview").json()
+    assert o["pending_clips"] == 0 and o["automation_enabled"] is True
+    s = client.get("/api/stats?days=7").json()
+    assert len(s["daily"]) >= 7 and s["period_views"] == 0

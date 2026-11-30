@@ -7,18 +7,21 @@ from . import config
 from .models import Word
 
 _model = None
+_model_name = None
 _lock = threading.Lock()
 
 
 def _get_model():
-    global _model
+    global _model, _model_name
+    from . import settings
+
+    name = settings.get("whisper_model") or config.WHISPER_MODEL
     with _lock:
-        if _model is None:
+        if _model is None or _model_name != name:
             from faster_whisper import WhisperModel
 
-            _model = WhisperModel(
-                config.WHISPER_MODEL, device=config.WHISPER_DEVICE, compute_type=config.WHISPER_COMPUTE
-            )
+            _model = WhisperModel(name, device=config.WHISPER_DEVICE, compute_type=config.WHISPER_COMPUTE)
+            _model_name = name
         return _model
 
 

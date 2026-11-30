@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Clipper</title>
-  <meta name="description" content="Paste a video link, get short vertical clips.">
+  <meta name="description" content="Auto-clip channels and streamers, review, post and track stats.">
   <meta name="theme-color" content="#0d0d12">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -16,89 +16,24 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand"><img src="icons/icon.svg" alt=""><span>Clipper</span></div>
-  </header>
-
-  <main>
-    <section class="card new">
-      <h1>Turn a video into clips</h1>
-      <p class="sub">Paste a YouTube link. You'll get vertical clips with captions, ready to post.</p>
-      <form id="form" autocomplete="off">
-        <div class="url-row">
-          <input id="url" type="url" inputmode="url" placeholder="https://youtube.com/watch?v=…" required>
-          <button type="button" id="paste" class="ghost">Paste</button>
-        </div>
-
-        <label class="field-label">Clip length</label>
-        <div class="seg" id="length">
-          <button type="button" data-min="15" data-max="30">15–30s</button>
-          <button type="button" data-min="20" data-max="60" class="on">20–60s</button>
-          <button type="button" data-min="45" data-max="90">45–90s</button>
-        </div>
-
-        <div class="row">
-          <label class="field-label" for="count">Number of clips <b id="count-val">5</b></label>
-        </div>
-        <input id="count" type="range" min="1" max="10" value="5">
-
-        <label class="switch">
-          <input id="captions" type="checkbox" checked>
-          <span class="track"><span class="knob"></span></span>
-          Animated captions
-        </label>
-
-        <button id="go" class="primary" type="submit">Make clips</button>
-        <p id="form-error" class="error" hidden></p>
-      </form>
-    </section>
-
-    <section id="jobs"></section>
-    <p id="empty" class="empty" hidden>Your clips will show up here.</p>
-  </main>
-
-  <dialog id="login">
-    <form method="dialog" id="login-form">
-      <h2>Password</h2>
-      <p class="sub">This clipper is password protected.</p>
-      <input id="password" type="password" autocomplete="current-password" required>
-      <p id="login-error" class="error" hidden>Wrong password</p>
-      <button class="primary" type="submit">Unlock</button>
-    </form>
-  </dialog>
-
-  <template id="job-tpl">
-    <article class="card job">
-      <div class="job-head">
-        <img class="job-thumb" alt="">
-        <div class="job-info">
-          <h3 class="job-title"></h3>
-          <p class="job-stage"></p>
-        </div>
-        <button class="icon-btn job-del" aria-label="Delete">✕</button>
-      </div>
-      <div class="bar"><div class="bar-fill"></div></div>
-      <p class="error job-error" hidden></p>
-      <div class="clips"></div>
-    </article>
-  </template>
-
-  <template id="clip-tpl">
-    <div class="clip">
-      <video playsinline preload="none" controls></video>
-      <div class="clip-body">
-        <p class="clip-title"></p>
-        <p class="clip-meta"></p>
-        <div class="clip-actions">
-          <button class="share">Share</button>
-          <a class="dl" download>Save</a>
-          <button class="copy ghost">Copy text</button>
-        </div>
-      </div>
+  <div class="shell">
+    <nav class="sidebar" id="sidebar" aria-label="Main">
+      <div class="brand"><img src="icons/icon.svg" alt=""><span>Clipper</span></div>
+      <div id="nav-links"></div>
+    </nav>
+    <div class="content">
+      <header class="topbar">
+        <div class="brand mobile-only"><img src="icons/icon.svg" alt=""><span id="page-title">Clipper</span></div>
+        <h1 class="desktop-only" id="page-title-desk"></h1>
+        <button id="auto-pill" class="pill" hidden></button>
+      </header>
+      <main id="view"></main>
     </div>
-  </template>
+  </div>
+  <nav class="tabbar" id="tabbar" aria-label="Main"></nav>
 
+  <dialog id="modal"><div id="modal-body"></div></dialog>
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js"></script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

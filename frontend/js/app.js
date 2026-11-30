@@ -1,0 +1,154 @@
+import { api, auth, get, post } from "./api.js";
+import { $, h, modal, toast } from "./ui.js";
+
+const ROUTES = {
+  home: { title: "Home", icon: "home", load: () => import("./views/home.js") },
+  queue: { title: "Review", icon: "queue", load: () => import("./views/queue.js") },
+  sources: { title: "Channels", icon: "sources", load: () => import("./views/sources.js") },
+  stats: { title: "Stats", icon: "stats", load: () => import("./views/stats.js") },
+  clip: { title: "Clip a video", icon: "clip", load: () => import("./views/clip.js") },
+  accounts: { title: "Accounts", icon: "accounts", load: () => import("./views/accounts.js") },
+  activity: { title: "Activity", icon: "activity", load: () => import("./views/activity.js") },
+  settings: { title: "Settings", icon: "settings", load: () => import("./views/settings.js") },
+  more: { title: "More", icon: "more", load: () => import("./views/more.js"), hidden: true },
+};
+const TABS = ["home", "queue", "sources", "stats", "more"];
+const MORE = ["clip", "accounts", "activity", "settings"];
+
+const ICONS = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  queue: "M4 5h16M4 12h16M4 19h10M18 17l2 2 3-4",
+  sources: "M4 6h16v12H4zM10 9.5v5l4.5-2.5z",
+  stats: "M5 20V11M12 20V5M19 20v-6",
+  clip: "M8 4v16M16 4v16M3 9h5M16 9h5M3 15h5M16 15h5",
+  accounts: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  activity: "M3 12h4l3-8 4 16 3-8h4",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+};
+
+export function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", ICONS[name] || "");
+  svg.append(p);
+  return svg;
+}
+
+const app = { route: null, cleanup: null, badges: {} };
+export const MORE_ROUTES = MORE.map((k) => [k, ROUTES[k]]);
+
+function navLink(key, compact) {
+  const r = ROUTES[key];
+  return h("a", { href: "#" + key, class: "nav-link", "data-route": key },
+    icon(r.icon), h("span", { class: "nav-label" }, r.title),
+    h("span", { class: "nav-badge", hidden: true, "data-badge": key }));
+}
+
+function buildNav() {
+  $("#nav-links").replaceChildren(...Object.keys(ROUTES).filter((k) => !ROUTES[k].hidden).map((k) => navLink(k)));
+  $("#tabbar").replaceChildren(...TABS.map((k) => navLink(k, true)));
+}
+
+function markActive(key) {
+  const tabKey = MORE.includes(key) ? "more" : key;
+  document.querySelectorAll(".nav-link").forEach((a) => {
+    const r = a.dataset.route;
+    const on = a.closest("#tabbar") ? r === tabKey : r === key;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+}
+
+export function setBadge(key, n) {
+  document.querySelectorAll(`[data-badge="${key}"]`).forEach((b) => { b.hidden = !n; b.textContent = n > 99 ? "99+" : n; });
+}
+
+async function route() {
+  const [key, query] = (location.hash.slice(1) || "home").split("?");
+  const r = ROUTES[key] || ROUTES.home;
+  const name = ROUTES[key] ? key : "home";
+  if (app.cleanup) { try { app.cleanup(); } catch {} app.cleanup = null; }
+  app.route = name;
+  markActive(name);
+  $("#page-title").textContent = name === "home" ? "Clipper" : r.title;
+  $("#page-title-desk").textContent = r.title;
+  document.title = name === "home" ? "Clipper" : `${r.title} · Clipper`;
+  const view = $("#view");
+  view.replaceChildren(h("div", { class: "loading" }, "Loading…"));
+  try {
+    const mod = await r.load();
+    if (app.route !== name) return;
+    const root = h("div", { class: "page" });
+    view.replaceChildren(root);
+    app.cleanup = (await mod.render(root, new URLSearchParams(query || ""))) || null;
+  } catch (e) {
+    if (e.name === "AuthError" || e.message === "Password needed") return;
+    view.replaceChildren(h("div", { class: "card error-card" }, h("h3", {}, "Couldn't load this page"), h("p", {}, e.message),
+      h("button", { onclick: route }, "Try again")));
+  }
+  window.scrollTo(0, 0);
+}
+
+export function refreshBadges() {
+  get("/api/overview").then((o) => {
+    setBadge("queue", o.pending_clips);
+    setBadge("accounts", o.accounts_need_attention);
+    const pill = $("#auto-pill");
+    pill.hidden = false;
+    pill.className = "pill " + (o.automation_enabled ? "pill-on" : "pill-off");
+    pill.textContent = o.automation_enabled ? "● Auto on" : "❚❚ Paused";
+    pill.title = o.automation_enabled ? "Automation is running. Tap to pause." : "Automation is paused. Tap to resume.";
+    pill.onclick = async () => {
+      await post("/api/automation", { enabled: !o.automation_enabled });
+      toast(o.automation_enabled ? "Automation paused" : "Automation resumed");
+      refreshBadges();
+      if (app.route === "home") route();
+    };
+  }).catch(() => {});
+}
+
+function askPassword() {
+  if ($("#modal").open && $("#pw")) return;
+  const input = h("input", { id: "pw", type: "password", autocomplete: "current-password", required: true, placeholder: "Password" });
+  const err = h("p", { class: "error", hidden: true }, "Wrong password");
+  const form = h("form", { class: "stack", onsubmit: async (e) => {
+    e.preventDefault();
+    auth.set(input.value.trim());
+    try { await api("/api/auth"); m.close(); route(); refreshBadges(); } catch { err.hidden = false; }
+  } }, h("h2", {}, "Password"), h("p", { class: "muted" }, "Enter the password you set in Clipper's settings."), input, err,
+    h("button", { class: "primary", type: "submit" }, "Unlock"));
+  const m = modal(form);
+  setTimeout(() => input.focus(), 50);
+}
+window.addEventListener("clipper:auth", askPassword);
+
+/* Android "Share to Clipper": jump to the Clip page with the link filled in. */
+function handleShared() {
+  const p = new URLSearchParams(location.search);
+  const raw = [p.get("url"), p.get("text"), p.get("title")].filter(Boolean).join(" ");
+  const m = raw.match(/https?:\/\/\S+/);
+  if (m) {
+    history.replaceState(null, "", location.pathname + "#clip?url=" + encodeURIComponent(m[0]));
+  }
+}
+
+(async function init() {
+  handleShared();
+  buildNav();
+  window.addEventListener("hashchange", route);
+  try {
+    const hl = await (await fetch("/api/health")).json();
+    document.body.classList.toggle("is-desktop-app", !!hl.desktop);
+    if (hl.auth && !auth.token) { askPassword(); return; }
+  } catch {}
+  route();
+  refreshBadges();
+  setInterval(refreshBadges, 20000);
+})();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshBadges(); });
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
