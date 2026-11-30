@@ -120,7 +120,7 @@ def run_desktop(minimized: bool):
 
     state = {"quitting": False}
     window = webview.create_window(APP, URL, js_api=Api(), width=1280, height=860, min_size=(420, 600),
-                                   hidden=minimized, background_color="#0d0d12", text_select=True)
+                                   hidden=minimized, background_color="#020306", text_select=True)
 
     def on_closing():
         if state["quitting"]:
