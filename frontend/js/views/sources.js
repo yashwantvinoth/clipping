@@ -1,7 +1,7 @@
 import { del, get, patch, post } from "../api.js";
 import { ago, avatar, badge, closeModal, confirmBox, empty, field, h, modal, num, seg, toast, toggle } from "../ui.js";
 
-const LENGTHS = [["15-30", "15–30s"], ["20-60", "20–60s"], ["45-90", "45–90s"]];
+const LENGTHS = [["15-30", "15–30s"], ["20-60", "20–60s"], ["45-90", "45–90s"], ["61-120", "1–2 min"]];
 const STATUS = { processing: "Clipping now", done: "Clipped", skipped: "Skipped", error: "Failed", waiting_live: "Waiting for stream to end", new: "Queued" };
 
 export async function render(root) {
@@ -32,7 +32,8 @@ export async function render(root) {
       h("div", { class: "small" },
         h("div", {}, h("span", { class: "muted" }, "Clips: "), `${o.clips || 3} per video · ${o.min_seconds || 20}–${o.max_seconds || 60}s${o.captions === false ? " · no captions" : ""}`),
         h("div", {}, h("span", { class: "muted" }, "Posts to: "), targets.length ? targets.map((a) => a.name).join(", ") : "nothing yet (review only)"),
-        h("div", {}, h("span", { class: "muted" }, "Mode: "), s.auto_approve ? "Auto-post (no review)" : "Review before posting")),
+        h("div", {}, h("span", { class: "muted" }, "Mode: "), s.auto_approve ? "Auto-post (no review)" : "Review before posting"),
+        o.campaign_rate ? h("div", {}, h("span", { class: "muted" }, "Campaign: "), `$${o.campaign_rate} per 1,000 views`) : null),
       lv ? h("div", { class: "small last-video" }, h("span", { class: "muted" }, "Latest: "), `“${lv.title || "video"}”: ${STATUS[lv.status] || lv.status}`, lv.note && lv.status !== "done" ? h("span", { class: "muted" }, ` (${lv.note})`) : null) : null,
       s.last_error ? h("div", { class: "small error" }, s.last_error) : null,
       h("div", { class: "row" },
@@ -63,13 +64,15 @@ export async function render(root) {
     const countVal = h("b", {}, String(o.clips));
     count.oninput = () => (countVal.textContent = count.value);
     const tags = h("input", { class: "input", value: o.hashtags ?? "", placeholder: "Leave empty to use your default hashtags" });
+    const rate = h("input", { class: "input", type: "number", min: 0, step: "0.01", value: o.campaign_rate ?? "", placeholder: "e.g. 1.50 (leave empty if not paid)" });
     let captions = o.captions !== false, latest = false;
     const err = h("p", { class: "error", hidden: true });
     const save = h("button", { class: "primary", type: "submit" }, s ? "Save" : "Start watching");
     const form = h("form", { class: "stack", onsubmit: async (e) => {
       e.preventDefault(); err.hidden = true; save.disabled = true; save.textContent = s ? "Saving…" : "Finding channel…";
       const [mn, mx] = len.split("-").map(Number);
-      const options = { clips: +count.value, min_seconds: mn, max_seconds: mx, captions, hashtags: tags.value.trim() || null, clip_latest: latest };
+      const options = { clips: +count.value, min_seconds: mn, max_seconds: mx, captions, hashtags: tags.value.trim() || null, clip_latest: latest,
+        campaign_rate: rate.value === "" ? null : Number(rate.value) };
       try {
         if (s) await patch(`/api/sources/${s.id}`, { options, account_ids: [...chosen], auto_approve: auto });
         else await post("/api/sources", { url: url.value, options, account_ids: [...chosen], auto_approve: auto });
@@ -83,6 +86,8 @@ export async function render(root) {
     h("label", { class: "field" }, h("span", { class: "field-label" }, "Clips per video ", countVal), count),
     toggle(captions, (v) => (captions = v), "Animated captions"),
     field("Hashtags", tags),
+    field("Paid campaign: pay per 1,000 views", rate, "If you clip this creator for a campaign (e.g. on Whop), enter the rate to track earnings on the Monetization page."),
+    h("p", { class: "hint" }, "TikTok's Creator Rewards only pays for videos over 1 minute. Pick “1–2 min” for channels you post to TikTok."),
     h("div", { class: "field" }, h("span", { class: "field-label" }, "Post clips to"),
       accounts.length ? h("div", { class: "chips" }, accounts.map((a) => {
         const chip = h("button", { type: "button", class: "chip" + (chosen.has(a.id) ? " on" : ""),

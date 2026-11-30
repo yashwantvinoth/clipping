@@ -1,12 +1,14 @@
 """YouTube (Shorts) via the YouTube Data API v3."""
 import time
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
 from .. import settings
 from .base import PlatformError, clean_title, client, expect
 
-SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+SCOPES = ("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
+          "https://www.googleapis.com/auth/yt-analytics.readonly")
 API = "https://www.googleapis.com/youtube/v3"
 
 
@@ -108,3 +110,26 @@ def stats(account: dict, posts: list[dict]) -> dict:
                                         "comments": int(s.get("commentCount", 0)), "shares": 0}
     return out
 
+
+
+def monetization(account: dict) -> dict:
+    """Exact YouTube Partner Program numbers from YouTube Analytics (needs the analytics scope)."""
+    end = date.today()
+
+    def report(days: int, metric: str) -> dict:
+        with client() as c:
+            d = expect(c.get("https://youtubeanalytics.googleapis.com/v2/reports", params={
+                "ids": "channel==MINE", "startDate": (end - timedelta(days=days)).isoformat(),
+                "endDate": end.isoformat(), "metrics": metric, "dimensions": "creatorContentType"},
+                headers=_h(account)), "Reading YouTube Analytics")
+        return {row[0]: float(row[1] or 0) for row in d.get("rows") or []}
+
+    views = report(90, "views")
+    minutes = report(365, "estimatedMinutesWatched")
+    return {
+        "shorts_views_90d": int(views.get("SHORTS", 0)),
+        "views_90d": int(sum(views.values())),
+        "watch_hours_365d": round(sum(v for k, v in minutes.items() if k != "SHORTS") / 60, 1),
+        "source": "youtube_analytics",
+        "at": time.time(),
+    }

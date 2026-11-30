@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from . import config, db, jobs, queue, scheduler, settings, sources, stats
+from . import config, db, jobs, monetization, queue, scheduler, settings, sources, stats
 from .platforms import PLATFORMS
 from .platforms import get as platform
 from .platforms.base import PlatformError
@@ -36,9 +36,19 @@ async def lifespan(_app):
 app = FastAPI(title="ZofaxClipping", version=VERSION, lifespan=lifespan)
 
 
-def check_token(x_access_token: str | None = Header(default=None), token: str | None = Query(default=None)):
+_failed_logins: dict[str, float] = {}
+
+
+def check_token(request: Request, x_access_token: str | None = Header(default=None), token: str | None = Query(default=None)):
     need = settings.get("access_token")
-    if need and not secrets.compare_digest((x_access_token or token or "").encode(), need.encode()):
+    given = x_access_token or token or ""
+    if need and not secrets.compare_digest(given.encode(), need.encode()):
+        if given:  # a wrong password (not just a device that hasn't signed in yet); log at most once a minute per address
+            ip = request.client.host if request.client else "?"
+            if time.time() - _failed_logins.get(ip, 0) > 60:
+                _failed_logins[ip] = time.time()
+                db.log(f"Someone tried a wrong password (from {ip}).", level="warn", kind="security",
+                       actor="you", detail={"ip": ip, "agent": request.headers.get("user-agent", "")[:200]})
         raise HTTPException(401, "Wrong or missing password")
 
 
@@ -68,8 +78,18 @@ def health():
             "setup_done": bool(db.scalar("SELECT value FROM settings WHERE key='setup_done'"))}
 
 
+def _device(request: Request) -> str:
+    ua = request.headers.get("user-agent", "")
+    for name in ("iPhone", "iPad", "Android", "Windows", "Macintosh", "Linux"):
+        if name in ua:
+            return {"Macintosh": "Mac"}.get(name, name)
+    return "a device"
+
+
 @app.get("/api/auth", dependencies=auth)
-def check_auth():
+def check_auth(request: Request):
+    db.log(f"Signed in on {_device(request)}.", kind="security", actor="you",
+           detail={"ip": request.client.host if request.client else None, "agent": request.headers.get("user-agent", "")[:200]})
     return {"ok": True}
 
 
@@ -117,7 +137,10 @@ def public_job(job: dict) -> dict:
 
 @app.post("/api/jobs", dependencies=auth)
 def create_job(req: JobRequest):
-    return public_job(jobs.create(req.url, req.model_dump(exclude={"url"})))
+    job = jobs.create(req.url, req.model_dump(exclude={"url"}))
+    db.log(f"Started clipping a video: {req.url} ({req.clips} clips, {req.min_seconds:.0f}–{req.max_seconds:.0f}s).",
+           kind="job", actor="you", ref=f"job:{job['id']}", detail={"url": req.url})
+    return public_job(job)
 
 
 @app.get("/api/jobs", dependencies=auth)
@@ -135,9 +158,11 @@ def get_job(job_id: str):
 
 @app.delete("/api/jobs/{job_id}", dependencies=auth)
 def delete_job(job_id: str):
+    job = jobs.get(job_id) or {}
     queue.delete_job_clips(job_id)
     if not jobs.delete(job_id):
         raise HTTPException(404, "Not found")
+    db.log(f"Deleted the clips from “{job.get('title') or job.get('url')}”.", kind="job", actor="you", ref=f"job:{job_id}")
     return {"ok": True}
 
 
@@ -176,6 +201,8 @@ class Approve(ClipEdit):
 def edit_clip(clip_id: int, body: ClipEdit):
     fields = {k: v.strip() for k, v in body.model_dump().items() if v is not None}
     db.update("clips", clip_id, **fields)
+    db.log(f"Edited the {' and '.join(fields)} of clip “{fields.get('title') or db.scalar('SELECT title FROM clips WHERE id=?', (clip_id,))}”.",
+           kind="clip", actor="you", ref=f"clip:{clip_id}")
     return _clip_out(db.one("SELECT * FROM clips WHERE id=?", (clip_id,)))
 
 
@@ -183,7 +210,9 @@ def edit_clip(clip_id: int, body: ClipEdit):
 def approve_clip(clip_id: int, body: Approve):
     if not body.account_ids:
         raise ValueError("Pick at least one account to post to")
-    ids = queue.approve(clip_id, body.account_ids, body.title, body.caption, body.when)
+    ids = queue.approve(clip_id, body.account_ids, body.title, body.caption, body.when, actor="you")
+    db.log(f"Approved clip “{body.title or db.scalar('SELECT title FROM clips WHERE id=?', (clip_id,))}”"
+           f"{' to post now' if body.when else ''}.", kind="clip", actor="you", ref=f"clip:{clip_id}")
     return {"ok": True, "posts": ids, "clip": _clip_out(db.one("SELECT * FROM clips WHERE id=?", (clip_id,)))}
 
 
@@ -196,6 +225,8 @@ def reject_clip(clip_id: int):
 @app.post("/api/clips/{clip_id}/restore", dependencies=auth)
 def restore_clip(clip_id: int):
     db.update("clips", clip_id, status="pending", decided=None)
+    db.log(f"Moved clip “{db.scalar('SELECT title FROM clips WHERE id=?', (clip_id,))}” back to review.", kind="clip",
+           actor="you", ref=f"clip:{clip_id}")
     return {"ok": True}
 
 
@@ -220,15 +251,25 @@ def list_posts(status: str = "upcoming", limit: int = 100):
     return _posts("p.status='posted'", (), "p.posted_at DESC", limit)
 
 
+def _post_desc(post_id: int) -> tuple[str, str | None]:
+    p = db.one("SELECT c.title, a.name, p.platform FROM posts p JOIN clips c ON c.id=p.clip_id "
+               "JOIN accounts a ON a.id=p.account_id WHERE p.id=?", (post_id,))
+    return (f"“{p['title']}” on {p['name']} ({db.pname(p['platform'])})", p["platform"]) if p else ("a post", None)
+
+
 @app.post("/api/posts/{post_id}/retry", dependencies=auth)
 def retry_post(post_id: int):
     db.update("posts", post_id, status="scheduled", scheduled_at=time.time(), error=None, attempts=0)
+    d, plat = _post_desc(post_id)
+    db.log(f"Retrying {d}.", kind="post", actor="you", platform=plat, ref=f"post:{post_id}")
     return {"ok": True}
 
 
 @app.post("/api/posts/{post_id}/now", dependencies=auth)
 def post_now(post_id: int):
     db.update("posts", post_id, scheduled_at=time.time())
+    d, plat = _post_desc(post_id)
+    db.log(f"Asked to post {d} right now.", kind="post", actor="you", platform=plat, ref=f"post:{post_id}")
     threading.Thread(target=scheduler.tick, daemon=True).start()
     return {"ok": True}
 
@@ -236,6 +277,9 @@ def post_now(post_id: int):
 @app.post("/api/posts/{post_id}/reschedule", dependencies=auth)
 def reschedule(post_id: int, when: float = Body(..., embed=True)):
     db.update("posts", post_id, scheduled_at=when)
+    d, plat = _post_desc(post_id)
+    db.log(f"Rescheduled {d} to {time.strftime('%a %d %b %H:%M', time.localtime(when))}.", kind="post", actor="you",
+           platform=plat, ref=f"post:{post_id}")
     return {"ok": True}
 
 
@@ -246,7 +290,10 @@ def cancel_post(post_id: int):
         raise HTTPException(404, "Not found")
     if p["status"] not in ("scheduled", "failed"):
         raise ValueError("Only scheduled or failed posts can be removed")
+    d, plat = _post_desc(post_id)
     db.execute("DELETE FROM posts WHERE id=?", (post_id,))
+    db.log(f"Removed {d} from the {'schedule' if p['status'] == 'scheduled' else 'failed list'}.", kind="post",
+           actor="you", platform=plat, ref=f"post:{post_id}")
     if not db.scalar("SELECT 1 FROM posts WHERE clip_id=?", (p["clip_id"],)):
         db.update("clips", p["clip_id"], status="pending")
     return {"ok": True}
@@ -262,6 +309,7 @@ class SourceOptions(BaseModel):
     hashtags: str | None = None
     min_video_minutes: float | None = None
     clip_latest: bool = False
+    campaign_rate: float | None = Field(None, ge=0, le=1000)  # $ per 1,000 views, for paid clipping campaigns
 
 
 class SourceIn(BaseModel):
@@ -303,7 +351,12 @@ def add_source(body: SourceIn):
         raise ValueError(f"{info['name']} is already being watched")
     sid = db.insert("sources", **info, options=body.options.model_dump(), account_ids=body.account_ids,
                     auto_approve=int(body.auto_approve), created=time.time())
-    db.log(f"Now watching {info['name']} ({info['platform'].title()}).", kind="source", ref=f"source:{sid}")
+    names = [a["name"] for a in db.all(f"SELECT name FROM accounts WHERE id IN ({','.join('?' * len(body.account_ids))})",
+                                           body.account_ids)] if body.account_ids else []
+    db.log(f"Added {info['name']} ({db.pname(info['platform'])}) as a channel. "
+           f"{body.options.clips} clips per video, {body.options.min_seconds:.0f}–{body.options.max_seconds:.0f}s, "
+           f"posting to {', '.join(names) or 'nothing yet'}, {'auto-post' if body.auto_approve else 'review first'}.",
+           kind="source", actor="you", platform=info["platform"], ref=f"source:{sid}", detail=body.model_dump())
     s = db.one("SELECT * FROM sources WHERE id=?", (sid,))
     threading.Thread(target=_check_one, args=(sid,), daemon=True).start()
     return _source_out(s)
@@ -322,6 +375,9 @@ def _check_one(sid: int) -> None:
 
 @app.patch("/api/sources/{sid}", dependencies=auth)
 def edit_source(sid: int, body: SourcePatch):
+    before = db.one("SELECT * FROM sources WHERE id=?", (sid,))
+    if not before:
+        raise HTTPException(404, "Not found")
     fields = {}
     if body.options is not None:
         fields["options"] = body.options.model_dump()
@@ -332,11 +388,28 @@ def edit_source(sid: int, body: SourcePatch):
     if body.enabled is not None:
         fields["enabled"] = int(body.enabled)
     db.update("sources", sid, **fields)
+    changes = []
+    if body.enabled is not None and bool(before["enabled"]) != body.enabled:
+        changes.append("resumed watching" if body.enabled else "paused watching")
+    if body.auto_approve is not None and bool(before["auto_approve"]) != body.auto_approve:
+        changes.append("turned auto-post " + ("on" if body.auto_approve else "off"))
+    if body.account_ids is not None and sorted(before["account_ids"] or []) != sorted(body.account_ids):
+        changes.append("changed which accounts it posts to")
+    if body.options is not None and (before["options"] or {}) != fields["options"]:
+        diff = [k.replace("_", " ") for k, v in fields["options"].items() if (before["options"] or {}).get(k) != v]
+        if diff:
+            changes.append("changed " + ", ".join(diff))
+    if changes:
+        db.log(f"{before['name']}: {'; '.join(changes)}.", kind="source", actor="you", platform=before["platform"],
+               ref=f"source:{sid}")
     return _source_out(db.one("SELECT * FROM sources WHERE id=?", (sid,)))
 
 
 @app.delete("/api/sources/{sid}", dependencies=auth)
 def delete_source(sid: int):
+    s = db.one("SELECT name, platform FROM sources WHERE id=?", (sid,)) or {}
+    db.log(f"Stopped watching {s.get('name')} ({db.pname((s.get('platform') or ''))}).", kind="source", actor="you",
+           platform=s.get("platform"), ref=f"source:{sid}")
     db.execute("DELETE FROM videos WHERE source_id=?", (sid,))
     db.execute("DELETE FROM sources WHERE id=?", (sid,))
     return {"ok": True}
@@ -344,6 +417,8 @@ def delete_source(sid: int):
 
 @app.post("/api/sources/{sid}/check", dependencies=auth)
 def check_source_now(sid: int):
+    db.log(f"Checked {db.scalar('SELECT name FROM sources WHERE id=?', (sid,))} for new videos.", kind="source",
+           actor="you", ref=f"source:{sid}")
     threading.Thread(target=_check_one, args=(sid,), daemon=True).start()
     return {"ok": True}
 
@@ -393,13 +468,14 @@ def list_accounts():
 def oauth_start(name: str):
     mod = platform(name)
     if not mod.configured():
-        raise ValueError(f"Add your {name.title()} developer app keys in Settings first.")
+        raise ValueError(f"Add your {db.pname(name)} developer app keys in Settings first.")
     now = time.time()
     for k, (_, ts) in list(_states.items()):
         if now - ts > 900:
             _states.pop(k, None)
     state = secrets.token_urlsafe(24)
     _states[state] = (name, now)
+    db.log(f"Started linking a {db.pname(name)} account.", kind="account", actor="you", platform=name)
     return {"url": mod.auth_url(state, redirect_uri(name))}
 
 
@@ -421,10 +497,13 @@ def oauth_callback(name: str, state: str = "", code: str = "", error: str = "", 
     if not saved or saved[0] != name:
         return _page("Link expired", "Start linking the account again from ZofaxClipping.", False)
     if error or not code:
+        db.log(f"{db.pname(name)} sign-in was cancelled or refused: {error_description or error or 'no reason given'}.",
+               level="warn", kind="account", actor="you", platform=name)
         return _page("Not linked", error_description or error or "Sign-in was cancelled.", False)
     try:
         acct = platform(name).exchange(code, redirect_uri(name))
     except PlatformError as e:
+        db.log(f"Couldn't link the {db.pname(name)} account: {e}", level="error", kind="account", actor="you", platform=name)
         return _page("Couldn't link account", str(e), False)
     data = acct.pop("data", {})
     existing = db.one("SELECT * FROM accounts WHERE platform=? AND remote_id=?", (name, acct["remote_id"]))
@@ -432,7 +511,9 @@ def oauth_callback(name: str, state: str = "", code: str = "", error: str = "", 
         db.update("accounts", existing["id"], status="ok", error=None, **acct)
     else:
         db.insert("accounts", platform=name, data=data, status="ok", created=time.time(), **acct)
-    db.log(f"Linked {name.title()} account {acct.get('name')}.", kind="account")
+    db.log(f"{'Re-linked' if existing else 'Linked'} {db.pname(name)} account {acct.get('name')}"
+           f"{' (' + format(acct['followers'], ',') + ' followers)' if acct.get('followers') is not None else ''}.",
+           kind="account", actor="you", platform=name)
     return _page("Account linked", f"{acct.get('name')} is connected. You can close this page.", True)
 
 
@@ -448,6 +529,8 @@ def edit_account(aid: int, body: AccountPatch):
     data = a.get("data") or {}
     if body.mode in ("direct", "draft"):
         data["mode"] = body.mode
+        db.log(f"{a['name']} (TikTok) will now {'send clips to your drafts' if body.mode == 'draft' else 'post clips directly'}.",
+               kind="account", actor="you", platform=a["platform"], ref=f"account:{aid}")
     db.update("accounts", aid, data=data)
     return {"ok": True}
 
@@ -463,11 +546,18 @@ def refresh_account(aid: int):
               status="ok", error=None)
     if prof.get("followers") is not None:
         db.insert("account_stats", account_id=aid, at=time.time(), followers=prof["followers"])
+    db.log(f"Refreshed {prof.get('name') or a['name']} ({db.pname(a['platform'])}).", kind="account", actor="you",
+           platform=a["platform"], ref=f"account:{aid}")
     return {"ok": True}
 
 
 @app.delete("/api/accounts/{aid}", dependencies=auth)
 def delete_account(aid: int):
+    a = db.one("SELECT name, platform FROM accounts WHERE id=?", (aid,)) or {}
+    n = db.scalar("SELECT COUNT(*) FROM posts WHERE account_id=? AND status='scheduled'", (aid,))
+    db.log(f"Unlinked {a.get('name')} ({db.pname((a.get('platform') or ''))})"
+           f"{f' and cancelled {n} scheduled posts' if n else ''}.", kind="account", actor="you",
+           platform=a.get("platform"), ref=f"account:{aid}")
     db.execute("DELETE FROM posts WHERE account_id=? AND status='scheduled'", (aid,))
     db.execute("DELETE FROM accounts WHERE id=?", (aid,))
     return {"ok": True}
@@ -482,21 +572,116 @@ def get_stats(days: int = Query(30, ge=7, le=365)):
 
 @app.post("/api/stats/refresh", dependencies=auth)
 def refresh_stats():
+    db.log("Asked for the latest stats from all platforms.", kind="stats", actor="you")
     threading.Thread(target=scheduler.collect_stats, kwargs={"force": True}, daemon=True).start()
     return {"ok": True}
 
 
+def _history_where(q: str | None, kind: str | None, level: str | None, actor: str | None, platform: str | None,
+                   since: float | None, until: float | None) -> tuple[str, list]:
+    where, args = [], []
+    if q:
+        for word in q.split()[:6]:
+            where.append("(message LIKE ? OR COALESCE(detail,'') LIKE ?)")
+            args += [f"%{word}%", f"%{word}%"]
+    for col, val in (("kind", kind), ("level", level), ("platform", platform)):
+        if val:
+            vals = [v for v in val.split(",") if v]
+            where.append(f"{col} IN ({','.join('?' * len(vals))})")
+            args += vals
+    if actor == "you":
+        where.append("actor='you'")
+    elif actor == "system":
+        where.append("COALESCE(actor,'system')='system'")
+    if since:
+        where.append("at>=?")
+        args.append(since)
+    if until:
+        where.append("at<?")
+        args.append(until)
+    return ("WHERE " + " AND ".join(where)) if where else "", args
+
+
+@app.get("/api/history", dependencies=auth)
+def history(q: str | None = None, kind: str | None = None, level: str | None = None, actor: str | None = None,
+            platform: str | None = None, since: float | None = None, until: float | None = None,
+            before: int | None = None, limit: int = Query(50, ge=1, le=500)):
+    w, args = _history_where(q, kind, level, actor, platform, since, until)
+    total = db.scalar(f"SELECT COUNT(*) FROM activity {w}", args)
+    page_w = w + (" AND " if w else "WHERE ") + "id<?" if before else w
+    rows = db.all(f"SELECT * FROM activity {page_w} ORDER BY id DESC LIMIT ?", args + ([before] if before else []) + [limit])
+    for r in rows:
+        r["actor"] = r.get("actor") or "system"
+        if r.get("kind") == "clips":
+            r["kind"] = "clip"
+    counts = {r["kind"]: r["n"] for r in db.all(f"SELECT kind, COUNT(*) AS n FROM activity {w} GROUP BY kind", args)}
+    return {"total": total, "items": rows, "counts": counts}
+
+
+@app.get("/api/history/export", dependencies=auth)
+def history_export(q: str | None = None, kind: str | None = None, level: str | None = None, actor: str | None = None,
+                   platform: str | None = None, since: float | None = None, until: float | None = None):
+    import csv
+    import io
+
+    from fastapi.responses import Response
+
+    w, args = _history_where(q, kind, level, actor, platform, since, until)
+    buf = io.StringIO()
+    out = csv.writer(buf)
+    out.writerow(["time", "category", "level", "who", "platform", "what"])
+    for r in db.all(f"SELECT * FROM activity {w} ORDER BY id DESC LIMIT 50000", args):
+        out.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["at"])), r["kind"], r["level"],
+                      "You" if r.get("actor") == "you" else "Automatic", r.get("platform") or "", r["message"]])
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="zofaxclipping-history.csv"'})
+
+
 @app.get("/api/activity", dependencies=auth)
 def activity(limit: int = 50, before: int | None = None, level: str | None = None):
-    where, args = [], []
-    if before:
-        where.append("id<?")
-        args.append(before)
-    if level:
-        where.append("level=?")
-        args.append(level)
-    w = ("WHERE " + " AND ".join(where)) if where else ""
-    return db.all(f"SELECT * FROM activity {w} ORDER BY id DESC LIMIT ?", args + [limit])
+    return history(level=level, before=before, limit=limit)["items"]
+
+
+# ---------------------------------------------------------------- monetization
+
+@app.get("/api/monetization", dependencies=auth)
+def get_monetization():
+    return monetization.report()
+
+
+@app.post("/api/monetization/refresh", dependencies=auth)
+def refresh_monetization():
+    db.log("Refreshed monetization numbers.", kind="money", actor="you")
+    threading.Thread(target=scheduler.collect_stats, kwargs={"force": True}, daemon=True).start()
+    return {"ok": True}
+
+
+class EarningIn(BaseModel):
+    amount: float = Field(..., ge=-1_000_000, le=1_000_000)
+    source: str = Field("other", max_length=60)
+    note: str = Field("", max_length=300)
+    at: float | None = None
+
+
+@app.post("/api/earnings", dependencies=auth)
+def add_earning(body: EarningIn):
+    eid = db.insert("earnings", at=body.at or time.time(), source=body.source.strip() or "other", amount=round(body.amount, 2),
+                    note=body.note.strip(), created=time.time())
+    cur = settings.get("currency")
+    db.log(f"Logged earnings: {cur}{body.amount:,.2f} from {body.source}{(' (' + body.note + ')') if body.note else ''}.",
+           kind="money", actor="you", ref=f"earning:{eid}")
+    return {"ok": True, "id": eid}
+
+
+@app.delete("/api/earnings/{eid}", dependencies=auth)
+def delete_earning(eid: int):
+    e = db.one("SELECT * FROM earnings WHERE id=?", (eid,))
+    if not e:
+        raise HTTPException(404, "Not found")
+    db.execute("DELETE FROM earnings WHERE id=?", (eid,))
+    db.log(f"Removed an earnings entry: {settings.get('currency')}{e['amount']:,.2f} from {e['source']}.", kind="money",
+           actor="you", ref=f"earning:{eid}")
+    return {"ok": True}
 
 
 @app.get("/api/settings", dependencies=auth)
@@ -513,11 +698,23 @@ def get_settings():
 def put_settings(values: dict = Body(...)):
     if "start_with_windows" in values and os.environ.get("CLIPPER_DESKTOP") and sys.platform == "win32":
         from . import winstartup
-        winstartup.set_enabled(bool(values.pop("start_with_windows")))
+        winstartup.set_enabled(bool(values["start_with_windows"]))
+    if "start_with_windows" in values:
+        swv = bool(values.pop("start_with_windows"))
+        db.log(f"Turned {'on' if swv else 'off'} start with Windows.", kind="settings", actor="you")
     for k in settings.SECRET_KEYS:
         if values.get(k) in (True, None, "********"):
             values.pop(k, None)  # unchanged
+    before = {k: settings.get(k) for k in values if k in settings.DEFAULTS}
     settings.set_many(values)
+    changed = [k for k in before if settings.get(k) != before[k]]
+    if changed:
+        parts = []
+        for k in changed:
+            label = k.replace("_", " ")
+            parts.append(f"{label} (changed)" if k in settings.SECRET_KEYS else f"{label}: {before[k]} → {settings.get(k)}")
+        db.log("Changed settings: " + "; ".join(parts) + ".", kind="settings", actor="you",
+               detail={"keys": changed})
     if values.get("setup_done"):
         db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('setup_done','true')")
     return get_settings()
@@ -532,12 +729,14 @@ def setup_done():
 @app.post("/api/automation", dependencies=auth)
 def automation(enabled: bool = Body(..., embed=True)):
     settings.set_many({"automation_enabled": enabled})
-    db.log("Automation resumed." if enabled else "Automation paused.", kind="general")
+    db.log("Turned automation on: watching channels and posting." if enabled else
+           "Paused automation: no channel checks or posting until it's turned back on.", kind="automation", actor="you")
     return {"enabled": enabled}
 
 
 @app.post("/api/automation/run", dependencies=auth)
 def run_now():
+    db.log("Ran automation now (check channels and post anything due).", kind="automation", actor="you")
     threading.Thread(target=scheduler.tick, kwargs={"force_sources": True}, daemon=True).start()
     return {"ok": True}
 

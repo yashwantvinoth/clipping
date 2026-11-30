@@ -54,7 +54,16 @@ CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY, at REAL, level TEXT, kind TEXT, message TEXT, ref TEXT
 );
 CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
+
+CREATE TABLE IF NOT EXISTS earnings (
+  id INTEGER PRIMARY KEY, at REAL, source TEXT, amount REAL, note TEXT, created REAL
+);
 """
+
+# Columns added after the first release (added with ALTER TABLE if missing).
+MIGRATIONS = {
+    "activity": {"actor": "TEXT", "platform": "TEXT", "detail": "TEXT"},
+}
 
 JSON_COLS = {"data", "options", "account_ids"}
 _local = threading.local()
@@ -77,6 +86,12 @@ def conn() -> sqlite3.Connection:
 def init() -> None:
     with _write_lock:
         conn().executescript(SCHEMA)
+        for table, cols in MIGRATIONS.items():
+            have = {r[1] for r in conn().execute(f"PRAGMA table_info({table})")}
+            for col, typ in cols.items():
+                if col not in have:
+                    conn().execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        conn().execute("CREATE INDEX IF NOT EXISTS activity_kind ON activity(kind, at)")
         conn().commit()
 
 
@@ -129,6 +144,23 @@ def update(table: str, id_: int, **fields) -> None:
     execute(f"UPDATE {table} SET {sets} WHERE id=?", [_enc(v) for v in fields.values()] + [id_])
 
 
-def log(message: str, level: str = "info", kind: str = "general", ref: str | None = None) -> None:
-    insert("activity", at=time.time(), level=level, kind=kind, message=message, ref=ref)
+def log(message: str, level: str = "info", kind: str = "general", ref: str | None = None,
+        actor: str = "system", platform: str | None = None, detail: dict | str | None = None) -> None:
+    """Record something in History.
+
+    kind: source | account | clip | post | job | settings | automation | stats | money | security | general
+    actor: "you" for things a person did in the app, "system" for automatic actions.
+    """
+    if isinstance(detail, dict):
+        detail = json.dumps(detail, default=str)
+    insert("activity", at=time.time(), level=level, kind=kind, message=message, ref=ref, actor=actor,
+           platform=platform, detail=detail)
     print(f"[{level}] {message}", flush=True)
+
+
+PLATFORM_NAMES = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram", "twitch": "Twitch"}
+
+
+def pname(platform: str | None) -> str:
+    """Display name for a platform key ("youtube" -> "YouTube")."""
+    return PLATFORM_NAMES.get(platform or "", (platform or "").title())

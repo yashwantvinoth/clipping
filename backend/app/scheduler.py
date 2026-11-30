@@ -29,10 +29,14 @@ def fresh(account: dict) -> dict:
         except PlatformError as e:
             if exp < time.time():
                 db.update("accounts", account["id"], status="reauth", error=str(e))
+                db.log(f"{account['name']} ({db.pname(account['platform'])}) needs re-linking: {e}", level="error",
+                       kind="account", platform=account["platform"], ref=f"account:{account['id']}")
                 raise PlatformError(f"{account['name']}: access expired. Re-link this account.", auth=True,
                                     retry=False) from e
             return account
         db.update("accounts", account["id"], status="ok", error=None, **upd)
+        db.log(f"Renewed access for {account['name']} ({db.pname(account['platform'])}).", kind="account",
+               platform=account["platform"], ref=f"account:{account['id']}")
         account = {**account, **upd}
     return account
 
@@ -49,11 +53,11 @@ def _fail(post: dict, account: dict, e: Exception) -> None:
         db.update("posts", post["id"], status="scheduled", attempts=attempts, error=str(e)[:500],
                   scheduled_at=time.time() + 900 * attempts)
         db.log(f"Posting to {account['name']} ({account['platform']}) hit a problem, will retry: {e}",
-               level="warn", kind="post", ref=f"post:{post['id']}")
+               level="warn", kind="post", ref=f"post:{post['id']}", platform=account["platform"])
     else:
         db.update("posts", post["id"], status="failed", attempts=attempts, error=str(e)[:500])
         db.log(f"Couldn't post to {account['name']} ({account['platform']}): {e}", level="error", kind="post",
-               ref=f"post:{post['id']}")
+               ref=f"post:{post['id']}", platform=account["platform"])
 
 
 def post_due() -> None:
@@ -70,6 +74,8 @@ def post_due() -> None:
             db.update("posts", post["id"], status="failed", error="Clip file is missing (was it deleted?)")
             continue
         db.update("posts", post["id"], status="posting")
+        db.log(f"Uploading “{clip['title']}” to {account['name']} on {db.pname(account['platform'])}…", kind="post",
+               ref=f"post:{post['id']}", platform=account["platform"])
         try:
             account = fresh(account)
             res = platform(account["platform"]).upload(account, path, clip["title"] or "", clip["caption"] or "")
@@ -95,8 +101,8 @@ def _log_posted(post_id: int) -> None:
         note = " (posted as private: the platform hasn't approved your developer app yet)"
     elif p["privacy"] == "draft":
         note = " (sent to your TikTok drafts: open TikTok to post it)"
-    db.log(f"Posted “{p['title']}” to {p['account_name']} on {p['platform'].title()}{note}.", kind="post",
-           ref=f"post:{post_id}")
+    db.log(f"Posted “{p['title']}” to {p['account_name']} on {db.pname(p['platform'])}{note}.", kind="post",
+           ref=f"post:{post_id}", platform=p["platform"], detail={"url": p["url"], "privacy": p["privacy"]})
 
 
 def poll_processing() -> None:
@@ -136,6 +142,9 @@ def check_sources(force: bool = False) -> None:
             db.update("sources", s["id"], last_checked=time.time(), last_error=None)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
+            if s.get("last_error") != str(e)[:300]:
+                db.log(f"Couldn't check {s['name']} for new videos: {e}", level="warn", kind="source",
+                       platform=s["platform"], ref=f"source:{s['id']}")
             db.update("sources", s["id"], last_checked=time.time(), last_error=str(e)[:300])
 
 
@@ -164,11 +173,14 @@ def collect_stats(force: bool = False) -> None:
                 a = fresh(a)
                 res = platform(a["platform"]).stats(a, ps)
             except Exception as e:  # noqa: BLE001
-                db.log(f"Couldn't read stats for {a['name']}: {e}", level="warn", kind="stats")
+                db.log(f"Couldn't read stats for {a['name']}: {e}", level="warn", kind="stats", platform=a["platform"])
                 continue
             for pid, s in res.items():
                 db.update("posts", pid, stats_at=now, **s)
                 db.insert("stats", post_id=pid, at=now, **s)
+            if res:
+                db.log(f"Updated stats for {len(res)} posts on {a['name']} ({db.pname(a['platform'])}).", kind="stats",
+                       platform=a["platform"], ref=f"account:{a['id']}")
     if force or now - _last["profiles"] > PROFILE_EVERY:
         _last["profiles"] = now
         for a in db.all("SELECT * FROM accounts WHERE status!='reauth'"):
@@ -177,8 +189,16 @@ def collect_stats(force: bool = False) -> None:
                 prof = platform(a["platform"]).profile(a)
             except Exception:  # noqa: BLE001
                 continue
+            data = a.get("data") or {}
+            mon = getattr(platform(a["platform"]), "monetization", None)
+            if mon:
+                try:
+                    data["monetization"] = mon(a)
+                except Exception as e:  # noqa: BLE001  (e.g. account linked before analytics access was added)
+                    data.pop("monetization", None)
+                    print(f"monetization stats unavailable for {a['name']}: {e}", flush=True)
             db.update("accounts", a["id"], name=prof.get("name") or a["name"], avatar=prof.get("avatar") or a["avatar"],
-                      followers=prof.get("followers"))
+                      followers=prof.get("followers"), data=data)
             if prof.get("followers") is not None:
                 db.insert("account_stats", account_id=a["id"], at=now, followers=prof["followers"])
 

@@ -7,13 +7,14 @@ const ROUTES = {
   sources: { title: "Channels", icon: "sources", load: () => import("./views/sources.js") },
   stats: { title: "Stats", icon: "stats", load: () => import("./views/stats.js") },
   clip: { title: "Clip a video", icon: "clip", load: () => import("./views/clip.js") },
+  money: { title: "Monetization", icon: "money", load: () => import("./views/money.js") },
   accounts: { title: "Accounts", icon: "accounts", load: () => import("./views/accounts.js") },
-  activity: { title: "Activity", icon: "activity", load: () => import("./views/activity.js") },
+  history: { title: "History", icon: "history", load: () => import("./views/history.js") },
   settings: { title: "Settings", icon: "settings", load: () => import("./views/settings.js") },
   more: { title: "More", icon: "more", load: () => import("./views/more.js"), hidden: true },
 };
-const TABS = ["home", "queue", "sources", "stats", "more"];
-const MORE = ["clip", "accounts", "activity", "settings"];
+const TABS = ["home", "queue", "money", "stats", "more"];
+const MORE = ["sources", "clip", "accounts", "history", "settings"];
 
 const ICONS = {
   home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
@@ -22,7 +23,8 @@ const ICONS = {
   stats: "M5 20V11M12 20V5M19 20v-6",
   clip: "M8 4v16M16 4v16M3 9h5M16 9h5M3 15h5M16 15h5",
   accounts: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
-  activity: "M3 12h4l3-8 4 16 3-8h4",
+  history: "M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6M3 3.5V8h4.5",
+  money: "M12 2v20M17 5.5H9.75a3.25 3.25 0 0 0 0 6.5h4.5a3.25 3.25 0 0 1 0 6.5H6",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   more: "M5 12h.01M12 12h.01M19 12h.01",
 };
@@ -68,7 +70,8 @@ export function setBadge(key, n) {
 }
 
 async function route() {
-  const [key, query] = (location.hash.slice(1) || "home").split("?");
+  let [key, query] = (location.hash.slice(1) || "home").split("?");
+  if (key === "activity") key = "history";
   const r = ROUTES[key] || ROUTES.home;
   const name = ROUTES[key] ? key : "home";
   if (app.cleanup) { try { app.cleanup(); } catch {} app.cleanup = null; }

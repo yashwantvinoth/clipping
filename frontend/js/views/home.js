@@ -5,8 +5,8 @@ import { ago, badge, h, num, toast, when } from "../ui.js";
 export async function render(root) {
   let timer;
   async function draw() {
-    const [o, accounts, sources, settings, platforms] = await Promise.all([
-      get("/api/overview"), get("/api/accounts"), get("/api/sources"), get("/api/settings"), get("/api/platforms"),
+    const [o, accounts, sources, settings, platforms, mon] = await Promise.all([
+      get("/api/overview"), get("/api/accounts"), get("/api/sources"), get("/api/settings"), get("/api/platforms"), get("/api/monetization"),
     ]);
     const steps = [
       { done: !!settings.access_token, label: "Set a password", text: "Required before your iPhone can connect.", href: "#settings" },
@@ -41,6 +41,19 @@ export async function render(root) {
       tile("Posted (7 days)", num(o.posted_week), "#queue?tab=posted"),
       tile("Total views", num(o.total_views), "#stats")));
 
+    if (mon.accounts.length) {
+      const best = mon.accounts.map((a) => {
+        const next = a.programs.find((p) => !p.eligible) || a.programs[a.programs.length - 1];
+        return next ? { a, p: next } : null;
+      }).filter(Boolean).sort((x, y) => y.p.progress - x.p.progress).slice(0, 3);
+      kids.push(h("a", { class: "card money-mini", href: "#money" },
+        h("div", { class: "card-head" }, h("h2", {}, "Monetization"), h("span", { class: "link" }, "Details ›")),
+        best.map(({ a, p }) => h("div", { class: "work" },
+          h("div", { class: "work-top" }, h("span", { class: "ellipsis" }, badge(a.platform), " ", a.name, h("span", { class: "muted" }, " · " + p.name.replace(/^.*?: /, ""))),
+            h("b", { class: "nowrap" }, p.eligible ? "✓ Eligible" : `${Math.round(p.progress * 100)}%`)),
+          h("div", { class: "progress" }, h("div", { class: "progress-fill", style: { width: `${Math.max(2, p.progress * 100)}%` } }))))));
+    }
+
     if (o.working.length) {
       kids.push(h("section", { class: "card" }, h("h2", {}, "Clipping now"),
         o.working.map((j) => h("div", { class: "work" },
@@ -58,7 +71,7 @@ export async function render(root) {
           h("span", { class: "small nowrap" }, p.status === "scheduled" ? when(p.scheduled_at) : "Posting…"))))
           : h("p", { class: "muted" }, "Nothing scheduled. Approve clips in Review to fill your schedule.")),
       h("section", { class: "card" },
-        h("div", { class: "card-head" }, h("h2", {}, "Recent activity"), h("a", { href: "#activity", class: "link" }, "All")),
+        h("div", { class: "card-head" }, h("h2", {}, "Recent activity"), h("a", { href: "#history", class: "link" }, "All")),
         o.activity.length ? h("ul", { class: "list" }, o.activity.map((a) => h("li", { class: `log log-${a.level}` },
           h("span", { class: "dot" }), h("div", { class: "grow" }, h("div", {}, a.message), h("div", { class: "muted small" }, ago(a.at))))))
           : h("p", { class: "muted" }, "Nothing yet."))));

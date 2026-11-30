@@ -26,6 +26,11 @@ DEFAULTS: dict = {
     "instagram_app_id": "",
     "instagram_app_secret": "",
     "caption_style": "yellow",
+    # Monetization estimates: what you expect to earn per 1,000 views once monetized.
+    "rpm_youtube": 0.05,
+    "rpm_tiktok": 0.5,
+    "rpm_instagram": 0.0,
+    "currency": "$",
 }
 SECRET_KEYS = {"access_token", "google_client_secret", "tiktok_client_secret", "instagram_app_secret"}
 ENV = {"access_token": "ACCESS_TOKEN", "whisper_model": "WHISPER_MODEL", "public_url": "PUBLIC_URL",

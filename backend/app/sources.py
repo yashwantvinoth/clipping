@@ -136,14 +136,19 @@ def check_source(source: dict) -> int:
             continue
         ls = info.get("live_status")
         if ls in ("is_live", "is_upcoming", "post_live") or info.get("is_live"):
+            if v["status"] != "waiting_live":
+                db.log(f"{source['name']} is live: “{info.get('title') or v['title']}”. It will be clipped when the stream ends.",
+                       kind="source", platform=source["platform"], ref=f"source:{source['id']}")
             db.update("videos", v["id"], status="waiting_live", note="Live or still processing", updated=now)
             continue
         dur = info.get("duration") or 0
         if dur and dur < float(opts.get("min_video_minutes") or settings.get("min_video_minutes")) * 60:
             db.update("videos", v["id"], status="skipped", note="Too short (probably a Short)", updated=now)
+            db.log(f"Skipped “{info.get('title') or v['title']}” from {source['name']}: shorter than the minimum length.", kind="source", platform=source["platform"], ref=f"source:{source['id']}")
             continue
         if dur and dur > float(settings.get("max_video_minutes")) * 60:
             db.update("videos", v["id"], status="skipped", note=f"Too long ({dur / 3600:.1f} h)", updated=now)
+            db.log(f"Skipped “{info.get('title') or v['title']}” from {source['name']}: too long ({dur / 3600:.1f} h).", kind="source", platform=source["platform"], ref=f"source:{source['id']}")
             continue
         job = jobs.create(v["url"], {
             "clips": int(opts.get("clips", 3)), "min_seconds": float(opts.get("min_seconds", 20)),
@@ -153,6 +158,6 @@ def check_source(source: dict) -> int:
         db.update("videos", v["id"], status="processing", job_id=job["id"], title=info.get("title") or v["title"],
                   updated=now)
         db.log(f"New video from {source['name']}: “{info.get('title') or v['title']}”. Clipping it now.",
-               kind="source", ref=f"source:{source['id']}")
+               kind="source", ref=f"source:{source['id']}", platform=source["platform"], detail={"url": v["url"]})
         queued += 1
     return queued

@@ -32,8 +32,8 @@ def on_job_done(job_id: str) -> None:
     if opts.get("video_id"):
         db.update("videos", opts["video_id"], status="done", updated=now)
     who = f" from {source['name']}" if source else ""
-    db.log(f"{len(new_ids)} new clips{who} are ready for review: “{job.get('title')}”.", kind="clips",
-           ref=f"job:{job_id}")
+    db.log(f"{len(new_ids)} new clips{who} are ready for review: “{job.get('title')}”.", kind="clip",
+           ref=f"job:{job_id}", platform=(source or {}).get("platform"))
     if source and source.get("auto_approve") and account_ids:
         for cid in new_ids:
             approve(cid, account_ids)
@@ -44,7 +44,7 @@ def on_job_failed(job_id: str, error: str) -> None:
     opts = job.get("options") or {}
     if opts.get("video_id"):
         db.update("videos", opts["video_id"], status="error", note=error[:300], updated=time.time())
-    db.log(f"Clipping failed for “{job.get('title') or job.get('url')}”: {error}", level="error", kind="clips",
+    db.log(f"Clipping failed for “{job.get('title') or job.get('url')}”: {error}", level="error", kind="job",
            ref=f"job:{job_id}")
 
 
@@ -84,7 +84,7 @@ def next_slot(account: dict, after: float | None = None) -> float:
 
 
 def approve(clip_id: int, account_ids: list[int], title: str | None = None, caption: str | None = None,
-            when: float | None = None) -> list[int]:
+            when: float | None = None, actor: str = "system") -> list[int]:
     clip = db.one("SELECT * FROM clips WHERE id=?", (clip_id,))
     if not clip:
         raise ValueError("Clip not found")
@@ -104,11 +104,17 @@ def approve(clip_id: int, account_ids: list[int], title: str | None = None, capt
         at = when if when else next_slot(acct)
         post_ids.append(db.insert("posts", clip_id=clip_id, account_id=aid, platform=acct["platform"],
                                   status="scheduled", scheduled_at=at))
+        when_txt = time.strftime("%a %d %b %H:%M", time.localtime(at))
+        db.log(f"Scheduled “{fields.get('title') or clip['title']}” for {acct['name']} on {db.pname(acct['platform'])} at {when_txt}"
+               f"{' (auto-approved)' if actor == 'system' else ''}.", kind="post", actor=actor, platform=acct["platform"],
+               ref=f"clip:{clip_id}")
     return post_ids
 
 
-def reject(clip_id: int) -> None:
+def reject(clip_id: int, actor: str = "you") -> None:
+    clip = db.one("SELECT title FROM clips WHERE id=?", (clip_id,)) or {}
     db.update("clips", clip_id, status="rejected", decided=time.time())
+    db.log(f"Rejected clip “{clip.get('title')}”.", kind="clip", actor=actor, ref=f"clip:{clip_id}")
     db.execute("DELETE FROM posts WHERE clip_id=? AND status='scheduled'", (clip_id,))
 
 
