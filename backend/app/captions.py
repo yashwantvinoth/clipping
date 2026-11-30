@@ -6,6 +6,15 @@ from .models import Word
 YELLOW = "&H0000E6FF&"  # ASS colours are BGR
 WHITE = "&H00FFFFFF&"
 
+# Caption looks. Colours are ASS &HAABBGGRR& (alpha 00 = solid).
+STYLES = {
+    "yellow": {"label": "Bold yellow", "text": WHITE, "highlight": YELLOW, "outline": "&H00000000&", "border": 1, "outline_w": 7, "pop": True},
+    "brand": {"label": "Neon orange", "text": WHITE, "highlight": "&H001F8AFF&", "outline": "&H00401A0A&", "border": 1, "outline_w": 7, "pop": True},
+    "green": {"label": "Green pop", "text": WHITE, "highlight": "&H006BE62E&", "outline": "&H00000000&", "border": 1, "outline_w": 8, "pop": True},
+    "clean": {"label": "Clean white", "text": "&H00C8C8C8&", "highlight": WHITE, "outline": "&H00000000&", "border": 1, "outline_w": 4, "pop": False},
+    "boxed": {"label": "Boxed", "text": WHITE, "highlight": YELLOW, "outline": "&H33000000&", "border": 3, "outline_w": 14, "pop": False},
+}
+
 
 def _ts(t: float) -> str:
     t = max(t, 0)
@@ -37,7 +46,10 @@ def group_words(words: list[Word], max_words: int = 3, max_gap: float = 0.6, max
 
 
 def build_ass(words: list[Word], clip_start: float, clip_end: float, font: str,
-              margin_v: int = 560, font_size: int = 86) -> str:
+              margin_v: int = 560, font_size: int = 86, style: str = "yellow", title: str | None = None,
+              title_seconds: float = 3.5) -> str:
+    st = STYLES.get(style) or STYLES["yellow"]
+    hl, base = st["highlight"], st["text"]
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -47,7 +59,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,{font},{font_size},{WHITE},{WHITE},&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,7,3,2,60,60,{margin_v},1
+Style: Cap,{font},{font_size},{base},{base},{st["outline"]},&H80000000&,-1,0,0,0,100,100,0,0,{st["border"]},{st["outline_w"]},{0 if st["border"] == 3 else 3},2,60,60,{margin_v},1
+Style: Title,{font},62,&H00FFFFFF&,&H00FFFFFF&,&H26000000&,&H00000000&,-1,0,0,0,100,100,0,0,3,18,0,8,90,90,230,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -55,6 +68,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     clip_words = [Word(max(w.start, clip_start) - clip_start, min(w.end, clip_end) - clip_start, w.text)
                   for w in words if w.end > clip_start and w.start < clip_end]
     lines = []
+    if title:
+        t = title.replace("\\", "").replace("{", "(").replace("}", ")").strip()
+        lines.append(f"Dialogue: 1,{_ts(0)},{_ts(min(title_seconds, clip_end - clip_start))},Title,,0,0,0,,{{\\fad(150,350)}}{t}")
+    pop_on = "\\fscx112\\fscy112" if st["pop"] else ""
+    pop_off = "\\fscx100\\fscy100" if st["pop"] else ""
     for group in group_words(clip_words):
         g_end = group[-1].end + 0.15
         for i, w in enumerate(group):
@@ -66,7 +84,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for j, x in enumerate(group):
                 t = _clean(x.text)
                 if j == i:
-                    parts.append(f"{{\\c{YELLOW}\\fscx112\\fscy112}}{t}{{\\c{WHITE}\\fscx100\\fscy100}}")
+                    parts.append(f"{{\\c{hl}{pop_on}}}{t}{{\\c{base}{pop_off}}}")
                 else:
                     parts.append(t)
             lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Cap,,0,0,0,,{' '.join(parts)}")

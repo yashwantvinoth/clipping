@@ -99,6 +99,9 @@ async function route() {
 export function refreshBadges() {
   get("/api/overview").then((o) => {
     setBadge("queue", o.pending_clips);
+    const bb = $("#bell-badge");
+    bb.hidden = !o.unread_notifications;
+    bb.textContent = o.unread_notifications > 99 ? "99+" : o.unread_notifications;
     setBadge("accounts", o.accounts_need_attention);
     const pill = $("#auto-pill");
     pill.hidden = false;
@@ -112,6 +115,23 @@ export function refreshBadges() {
       if (app.route === "home") route();
     };
   }).catch(() => {});
+}
+
+async function openNotifications() {
+  const { ago } = await import("./ui.js");
+  const n = await get("/api/notifications");
+  const list = n.items.length
+    ? h("ul", { class: "list" }, n.items.map((x) => h("li", { class: "notif" + (x.read ? "" : " unread") },
+      h("a", { href: x.url || "#home", onclick: () => $("#modal").close() },
+        h("b", {}, x.title), h("div", { class: "small" }, x.body), h("div", { class: "muted small" }, ago(x.at))))))
+    : h("p", { class: "muted" }, "No notifications yet.");
+  modal(h("div", { class: "stack" },
+    h("div", { class: "row between" }, h("h2", {}, "Notifications"),
+      h("a", { class: "link sm", href: "#settings?section=notifications", onclick: () => $("#modal").close() }, "Settings")),
+    !n.devices ? h("a", { class: "banner warn small", href: "#settings?section=notifications", onclick: () => $("#modal").close() },
+      "Get these on your phone: turn on notifications in Settings.") : null,
+    list));
+  if (n.unread) { await post("/api/notifications/read"); refreshBadges(); }
 }
 
 function askPassword() {
@@ -151,6 +171,9 @@ function handleShared() {
   route();
   refreshBadges();
   setInterval(refreshBadges, 20000);
+  $("#bell").addEventListener("click", openNotifications);
+  // Opened from a notification tap: go to its page.
+  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data && e.data.url) location.hash = e.data.url.replace(/^\/?#?/, "#"); });
 })();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshBadges(); });
 

@@ -1,5 +1,5 @@
 """The full clipping pipeline: link -> download -> transcribe -> pick moments -> render."""
-from . import config, jobs
+from . import ai, config, db, jobs, settings
 from .captions import build_ass
 from .download import download
 from .media import extract_audio, loudness_curve, probe_video
@@ -47,10 +47,20 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
     # 3. Pick moments
     step("find", "Finding the best moments…", persist=True)
     opts = options
-    moments = find_moments(
-        words, count=opts["clips"], min_len=opts["min_seconds"], max_len=opts["max_seconds"],
-        loud=loud, video_duration=meta["duration"],
-    )
+    moments = None
+    if words and ai.enabled():
+        step("find", "Claude is picking the best moments…", 0.3, persist=True)
+        try:
+            moments = ai.pick_moments(words, opts["clips"], opts["min_seconds"], opts["max_seconds"], info.get("title"))
+            jobs.update(job_id, picked_by="ai")
+        except ai.AIError as e:
+            db.log(f"Smart clips (AI) didn't work for “{info.get('title')}”, so the built-in picker was used: {e}",
+                   level="warn", kind="job", ref=f"job:{job_id}")
+    if moments is None:
+        moments = find_moments(
+            words, count=opts["clips"], min_len=opts["min_seconds"], max_len=opts["max_seconds"],
+            loud=loud, video_duration=meta["duration"],
+        )
     if meta["duration"]:
         moments = [m for m in moments if m.start < meta["duration"] - 3]
     if not moments:
@@ -67,7 +77,15 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
         samples = track_faces(src, start, end)
         layout = plan_layout(samples, meta["width"], meta["height"])
         step("render", label, (i + 0.3) / n)
-        ass = build_ass(words, start, end, config.CAPTION_FONT) if (opts["captions"] and words) else None
+        style = opts.get("caption_style") or settings.get("caption_style")
+        title_card = opts.get("title_card")
+        if title_card is None:
+            title_card = settings.get("title_card")
+        ass = None
+        if opts["captions"] and words:
+            ass = build_ass(words, start, end, config.CAPTION_FONT, style=style, title=m.title if title_card else None)
+        elif title_card:
+            ass = build_ass([], start, end, config.CAPTION_FONT, style=style, title=m.title)
         name = f"clip{i + 1:02d}"
         render_clip(src, d, name, start, end, layout, meta["width"], meta["height"], ass, meta["has_audio"])
         clips.append({
@@ -79,6 +97,7 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
             "duration": round(end - start, 1),
             "score": round(m.score, 2),
             "layout": layout.mode,
+            "caption": m.caption,
             "video": f"{name}.mp4",
             "thumb": f"{name}.jpg",
         })

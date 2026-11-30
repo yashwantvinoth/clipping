@@ -154,9 +154,13 @@ def check_source(source: dict) -> int:
             "clips": int(opts.get("clips", 3)), "min_seconds": float(opts.get("min_seconds", 20)),
             "max_seconds": float(opts.get("max_seconds", 60)), "captions": bool(opts.get("captions", True)),
             "source_id": source["id"], "video_id": v["id"],
+            "caption_style": opts.get("caption_style") or None, "title_card": opts.get("title_card"),
         })
         db.update("videos", v["id"], status="processing", job_id=job["id"], title=info.get("title") or v["title"],
                   updated=now)
+        from . import notify
+        notify.notify("new_video", f"New video from {source['name']}", f"“{info.get('title') or v['title']}”. Clipping it now.",
+                      "#home")
         db.log(f"New video from {source['name']}: “{info.get('title') or v['title']}”. Clipping it now.",
                kind="source", ref=f"source:{source['id']}", platform=source["platform"], detail={"url": v["url"]})
         queued += 1

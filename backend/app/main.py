@@ -1,5 +1,6 @@
 """HTTP API + serves the app (used by the Windows window and the iPhone home-screen app)."""
 import html
+import json
 import os
 import re
 import secrets
@@ -14,7 +15,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from . import config, db, jobs, monetization, queue, scheduler, settings, sources, stats
+from . import ai, config, db, jobs, monetization, notify, queue, scheduler, settings, sources, stats, storage, updater
+from .captions import STYLES as CAPTION_STYLES
 from .platforms import PLATFORMS
 from .platforms import get as platform
 from .platforms.base import PlatformError
@@ -101,6 +103,7 @@ def overview():
     o["activity"] = db.all("SELECT * FROM activity ORDER BY id DESC LIMIT 8")
     o["upcoming"] = _posts("p.status IN ('scheduled','posting','processing')", (), "p.scheduled_at ASC", 5)
     o["working"] = [public_job(j) for j in jobs.list_jobs() if j["status"] not in ("done", "error")]
+    o["unread_notifications"] = db.scalar("SELECT COUNT(*) FROM notifications WHERE read=0")
     return o
 
 
@@ -310,6 +313,8 @@ class SourceOptions(BaseModel):
     min_video_minutes: float | None = None
     clip_latest: bool = False
     campaign_rate: float | None = Field(None, ge=0, le=1000)  # $ per 1,000 views, for paid clipping campaigns
+    caption_style: str | None = None   # None = use the default from Settings
+    title_card: bool | None = None     # None = use the default from Settings
 
 
 class SourceIn(BaseModel):
@@ -739,6 +744,109 @@ def run_now():
     db.log("Ran automation now (check channels and post anything due).", kind="automation", actor="you")
     threading.Thread(target=scheduler.tick, kwargs={"force_sources": True}, daemon=True).start()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- notifications
+
+@app.get("/api/notifications", dependencies=auth)
+def list_notifications(limit: int = Query(40, ge=1, le=200)):
+    return {"unread": db.scalar("SELECT COUNT(*) FROM notifications WHERE read=0"),
+            "items": db.all("SELECT * FROM notifications ORDER BY id DESC LIMIT ?", (limit,)),
+            "kinds": notify.KINDS, "off": settings.get("notify_off") or [],
+            "devices": db.scalar("SELECT COUNT(*) FROM push_subs")}
+
+
+@app.post("/api/notifications/read", dependencies=auth)
+def read_notifications():
+    db.execute("UPDATE notifications SET read=1 WHERE read=0")
+    return {"ok": True}
+
+
+@app.get("/api/push/key", dependencies=auth)
+def push_key():
+    return {"key": notify.vapid_keys()[1]}
+
+
+class PushSub(BaseModel):
+    endpoint: str
+    keys: dict
+
+
+@app.post("/api/push/subscribe", dependencies=auth)
+def push_subscribe(sub: PushSub, request: Request):
+    if not sub.endpoint.startswith("https://") or not {"p256dh", "auth"} <= set(sub.keys):
+        raise ValueError("That doesn't look like a push subscription")
+    db.execute("INSERT INTO push_subs(endpoint,data,agent,created) VALUES(?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET "
+               "data=excluded.data", (sub.endpoint, json.dumps(sub.model_dump()), request.headers.get("user-agent", "")[:200], time.time()))
+    db.log(f"Turned on notifications on {_device(request)}.", kind="settings", actor="you")
+    return {"ok": True}
+
+
+@app.post("/api/push/unsubscribe", dependencies=auth)
+def push_unsubscribe(sub: PushSub, request: Request):
+    db.execute("DELETE FROM push_subs WHERE endpoint=?", (sub.endpoint,))
+    db.log(f"Turned off notifications on {_device(request)}.", kind="settings", actor="you")
+    return {"ok": True}
+
+
+@app.post("/api/push/test", dependencies=auth)
+def push_test():
+    sent = notify.push_all({"title": "ZofaxClipping", "body": "Notifications are working.", "url": "/#home", "tag": "test"})
+    for hook in list(notify.desktop_hooks):
+        try:
+            hook("ZofaxClipping", "Notifications are working.")
+        except Exception:  # noqa: BLE001
+            pass
+    return {"sent": sent}
+
+
+# ---------------------------------------------------------------- tools: storage, downloader, AI, captions
+
+@app.get("/api/storage", dependencies=auth)
+def storage_usage():
+    return storage.usage()
+
+
+@app.post("/api/storage/cleanup", dependencies=auth)
+def storage_cleanup(days: int = Body(..., embed=True)):
+    return storage.cleanup(max(days, 0), actor="you")
+
+
+@app.get("/api/downloader", dependencies=auth)
+def downloader_info():
+    return {"current": updater.current_version(), "custom": updater.ZIP.exists()}
+
+
+@app.post("/api/downloader/update", dependencies=auth)
+def downloader_update():
+    try:
+        return updater.check(update=True, actor="you")
+    except Exception as e:  # noqa: BLE001
+        raise ValueError(f"Couldn't check for updates: {e}") from e
+
+
+@app.post("/api/ai/test", dependencies=auth)
+def ai_test():
+    from .models import Word
+    words, t = [], 0.0
+    for sentence in ["Here is the secret nobody tells you about growing on social media.",
+                     "You have to post every single day, even when nobody is watching.",
+                     "Most people quit after two weeks, and that is exactly why they fail.",
+                     "The ones who keep going for ninety days are the ones who win."] * 3:
+        for w in sentence.split():
+            words.append(Word(t, t + 0.3, w))
+            t += 0.35
+        t += 0.5
+    try:
+        ms = ai.pick_moments(words, 1, 8, 20, "Test video")
+    except ai.AIError as e:
+        raise ValueError(str(e)) from e
+    return {"ok": True, "title": ms[0].title, "caption": ms[0].caption}
+
+
+@app.get("/api/caption-styles", dependencies=auth)
+def caption_styles():
+    return {k: v["label"] for k, v in CAPTION_STYLES.items()}
 
 
 # ---------------------------------------------------------------- files

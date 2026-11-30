@@ -89,6 +89,17 @@ def report(days: int = 30) -> dict:
         a["posts"] = sum(1 for p in posts if p["account_id"] == a["id"])
         a["views"] = sum(p["views"] or 0 for p in posts if p["account_id"] == a["id"])
 
+    # Best time to post: average views by the hour (local time) clips were posted.
+    by_hour = {h: [] for h in range(24)}
+    for p in posts:
+        if p["posted_at"]:
+            by_hour[datetime.fromtimestamp(p["posted_at"]).hour].append(p["views"] or 0)
+    hours = [{"hour": h, "posts": len(v), "avg_views": round(sum(v) / len(v)) if v else 0} for h, v in by_hour.items()]
+    overall = (sum(p["views"] or 0 for p in posts) / len(posts)) if posts else 0
+    best = sorted([x for x in hours if x["posts"] >= 2], key=lambda x: -x["avg_views"])[:3]
+    for b in best:
+        b["vs_avg"] = round(b["avg_views"] / overall, 1) if overall else None
+
     period_views = sum(d["views"] for d in series.values())
     return {
         "days": days,
@@ -100,6 +111,8 @@ def report(days: int = 30) -> dict:
                                          "shares", "url", "posted_at", "thumb_url")} for p in top],
         "sources": sorted(by_source.values(), key=lambda b: -b["views"]),
         "accounts": accounts,
+        "hours": hours,
+        "best_hours": best,
     }
 
 

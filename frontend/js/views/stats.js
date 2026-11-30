@@ -34,6 +34,7 @@ export async function render(root) {
         tile(num(s.posts_in_period), `Clips posted, last ${days} days`)),
       h("section", { class: "card" }, h("h2", {}, "Views per day"),
         stackedBars(s.daily, SERIES, { title: `Views gained per day, by platform, last ${days} days`, width: Math.min(body.clientWidth || 640, 1000) - 34 })),
+      bestTime(s),
       h("section", { class: "card" }, h("h2", {}, "By platform"),
         table(["Platform", "Clips", "Views", "Likes", "Comments", "Avg views"],
           SERIES.filter((x) => s.platforms[x.key]).map((x) => { const p = s.platforms[x.key]; return [badge(x.key), full(p.posts), full(p.views), full(p.likes), full(p.comments), full(Math.round(p.views / (p.posts || 1)))]; }),
@@ -55,6 +56,20 @@ export async function render(root) {
             h("div", { class: "post-stats" }, h("b", {}, num(a.followers)), h("span", { class: "muted small" }, a.followers_gained ? `${a.followers_gained > 0 ? "+" : ""}${num(a.followers_gained)}` : "followers")))))
             : h("p", { class: "muted" }, "No accounts linked."))),
       h("p", { class: "hint" }, "Stats are fetched from each platform every 3 hours. Private posts (from developer apps that aren't approved yet) usually show few or no views."));
+  }
+  function bestTime(s) {
+    const any = s.hours.some((x) => x.posts);
+    if (!any) return null;
+    const label = (hr) => new Date(2000, 0, 1, hr).toLocaleTimeString([], { hour: "numeric" });
+    const rows = s.hours.map((x) => ({ date: label(x.hour), avg: x.avg_views }));
+    const b = s.best_hours[0];
+    return h("section", { class: "card" }, h("h2", {}, "Best time to post"),
+      b ? h("p", {}, `Clips posted around `, h("b", {}, label(b.hour)), ` get the most views (${num(b.avg_views)} on average`,
+        b.vs_avg >= 1.2 ? `, ${b.vs_avg}× your usual` : "", `). Try setting your posting hours around then in Settings.`)
+        : h("p", { class: "muted small" }, "Post at a few different times of day to find your best hours."),
+      stackedBars(rows, [{ key: "avg", label: "Average views", cls: "s1" }], { title: "Average views by hour posted", height: 160,
+        width: Math.min(body.clientWidth || 640, 1000) - 34, label: (r) => r.date, tooltipTitle: (r) => `Posted around ${r.date}` }),
+      h("p", { class: "hint" }, "Based on the hour each clip was posted (your PC's time zone)."));
   }
   const tile = (v, l, sub) => h("div", { class: "tile" }, h("span", { class: "tile-value" }, v), h("span", { class: "tile-label" }, l), sub && h("span", { class: "tile-sub" }, sub));
   function table(head, rows, emptyText) {

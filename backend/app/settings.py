@@ -31,8 +31,20 @@ DEFAULTS: dict = {
     "rpm_tiktok": 0.5,
     "rpm_instagram": 0.0,
     "currency": "$",
+    # Captions
+    "title_card": True,
+    # Notifications: kinds that are switched OFF (see notify.KINDS)
+    "notify_off": [],
+    # Storage: delete clip videos this many days after they're no longer needed (0 = never)
+    "keep_days": 14,
+    # Downloader
+    "auto_update_downloader": True,
+    # Optional AI clip picking (Anthropic API key)
+    "anthropic_api_key": "",
+    "ai_enabled": True,
+    "ai_model": "claude-opus-5-5",
 }
-SECRET_KEYS = {"access_token", "google_client_secret", "tiktok_client_secret", "instagram_app_secret"}
+SECRET_KEYS = {"access_token", "google_client_secret", "tiktok_client_secret", "instagram_app_secret", "anthropic_api_key"}
 ENV = {"access_token": "ACCESS_TOKEN", "whisper_model": "WHISPER_MODEL", "public_url": "PUBLIC_URL",
        "max_video_minutes": "MAX_VIDEO_MINUTES"}
 
@@ -58,6 +70,8 @@ def set_many(values: dict) -> None:
         d = DEFAULTS[k]
         if isinstance(d, bool):
             v = bool(v)
+        elif isinstance(d, list):
+            v = [str(x) for x in v] if isinstance(v, list) else []
         elif isinstance(d, int):
             v = int(float(v))
         elif isinstance(d, float):

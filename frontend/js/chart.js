@@ -20,7 +20,9 @@ const dateLabel = (d) => new Date(d + "T00:00").toLocaleDateString([], { month: 
 /**
  * rows: [{date, a: n, b: n}], series: [{key, label, cls}]
  */
-export function stackedBars(rows, series, { title = "", height = 220, width = 640 } = {}) {
+export function stackedBars(rows, series, { title = "", height = 220, width = 640, label = null, tooltipTitle = null } = {}) {
+  const lab = label || ((r) => dateLabel(r.date));
+  const tipTitle = tooltipTitle || lab;
   const wrap = h("figure", { class: "chart" });
   const W = Math.max(280, Math.round(width)), H = height, padL = 40, padR = 8, padT = 10, padB = 26;
   const totals = rows.map((r) => series.reduce((s, x) => s + (r[x.key] || 0), 0));
@@ -44,7 +46,7 @@ export function stackedBars(rows, series, { title = "", height = 220, width = 64
   rows.forEach((r, i) => {
     if (!labelIdx.has(i)) return;
     const t = svg("text", { x: padL + step * i + step / 2, y: H - 8, class: "tick", "text-anchor": i === 0 ? "start" : i === rows.length - 1 ? "end" : "middle" });
-    t.textContent = dateLabel(r.date);
+    t.textContent = lab(r);
     root.append(t);
   });
 
@@ -71,8 +73,8 @@ export function stackedBars(rows, series, { title = "", height = 220, width = 64
     g.prepend(hit);
     const show = () => {
       tip.replaceChildren(
-        h("div", { class: "tip-date" }, dateLabel(r.date)),
-        h("div", { class: "tip-row" }, h("b", {}, totals[i].toLocaleString()), h("span", { class: "muted" }, "total views")),
+        h("div", { class: "tip-date" }, tipTitle(r)),
+        series.length > 1 ? h("div", { class: "tip-row" }, h("b", {}, totals[i].toLocaleString()), h("span", { class: "muted" }, "total views")) : null,
         ...series.map((s) => h("div", { class: "tip-row" }, h("span", { class: `tip-key ${s.cls}` }), h("b", {}, (r[s.key] || 0).toLocaleString()), h("span", { class: "muted" }, s.label))));
       tip.hidden = false;
       const pct = (padL + step * i + step / 2) / W;
@@ -88,10 +90,10 @@ export function stackedBars(rows, series, { title = "", height = 220, width = 64
     root.append(g);
   });
 
-  const legend = h("div", { class: "legend" }, series.map((s) => h("span", { class: "legend-item" }, h("span", { class: `legend-key ${s.cls}` }), s.label)));
+  const legend = series.length < 2 ? h("span") : h("div", { class: "legend" }, series.map((s) => h("span", { class: "legend-item" }, h("span", { class: `legend-key ${s.cls}` }), s.label)));
   const table = h("table", { class: "data-table", hidden: true },
-    h("thead", {}, h("tr", {}, h("th", {}, "Date"), ...series.map((s) => h("th", {}, s.label)), h("th", {}, "Total"))),
-    h("tbody", {}, rows.slice().reverse().map((r, i) => h("tr", {}, h("td", {}, dateLabel(r.date)), ...series.map((s) => h("td", {}, (r[s.key] || 0).toLocaleString())),
+    h("thead", {}, h("tr", {}, h("th", {}, label ? "" : "Date"), ...series.map((s) => h("th", {}, s.label)), h("th", {}, "Total"))),
+    h("tbody", {}, rows.slice().reverse().map((r, i) => h("tr", {}, h("td", {}, lab(r)), ...series.map((s) => h("td", {}, (r[s.key] || 0).toLocaleString())),
       h("td", {}, totals[rows.length - 1 - i].toLocaleString())))));
   const tbtn = h("button", { class: "link sm", type: "button", onclick: () => { table.hidden = !table.hidden; plot.hidden = !table.hidden; tbtn.textContent = table.hidden ? "Show as table" : "Show as chart"; } }, "Show as table");
   const plot = h("div", { class: "chart-plot" }, root, tip);

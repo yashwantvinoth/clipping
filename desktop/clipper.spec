@@ -24,6 +24,7 @@ hiddenimports = (
     collect_submodules("app")
     + collect_submodules("uvicorn")
     + collect_submodules("yt_dlp")
+    + collect_submodules("anthropic")
     + ["pystray._win32", "webview.platforms.edgechromium", "clr"]
 )
 

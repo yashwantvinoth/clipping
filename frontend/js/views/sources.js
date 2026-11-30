@@ -66,13 +66,18 @@ export async function render(root) {
     const tags = h("input", { class: "input", value: o.hashtags ?? "", placeholder: "Leave empty to use your default hashtags" });
     const rate = h("input", { class: "input", type: "number", min: 0, step: "0.01", value: o.campaign_rate ?? "", placeholder: "e.g. 1.50 (leave empty if not paid)" });
     let captions = o.captions !== false, latest = false;
+    const capStyle = h("select", { class: "input" }, [["", "Default (from Settings)"], ["yellow", "Bold yellow"], ["brand", "Neon orange"],
+      ["green", "Green pop"], ["clean", "Clean white"], ["boxed", "Boxed"]].map(([v, l]) => h("option", { value: v, selected: (o.caption_style || "") === v }, l)));
+    const titleCard = h("select", { class: "input" }, [["", "Default (from Settings)"], ["on", "On"], ["off", "Off"]]
+      .map(([v, l]) => h("option", { value: v, selected: (o.title_card === true ? "on" : o.title_card === false ? "off" : "") === v }, l)));
     const err = h("p", { class: "error", hidden: true });
     const save = h("button", { class: "primary", type: "submit" }, s ? "Save" : "Start watching");
     const form = h("form", { class: "stack", onsubmit: async (e) => {
       e.preventDefault(); err.hidden = true; save.disabled = true; save.textContent = s ? "Saving…" : "Finding channel…";
       const [mn, mx] = len.split("-").map(Number);
       const options = { clips: +count.value, min_seconds: mn, max_seconds: mx, captions, hashtags: tags.value.trim() || null, clip_latest: latest,
-        campaign_rate: rate.value === "" ? null : Number(rate.value) };
+        campaign_rate: rate.value === "" ? null : Number(rate.value),
+        caption_style: capStyle.value || null, title_card: titleCard.value === "" ? null : titleCard.value === "on" };
       try {
         if (s) await patch(`/api/sources/${s.id}`, { options, account_ids: [...chosen], auto_approve: auto });
         else await post("/api/sources", { url: url.value, options, account_ids: [...chosen], auto_approve: auto });
@@ -85,6 +90,7 @@ export async function render(root) {
     field("Clip length", seg(LENGTHS, len, (v) => (len = v))),
     h("label", { class: "field" }, h("span", { class: "field-label" }, "Clips per video ", countVal), count),
     toggle(captions, (v) => (captions = v), "Animated captions"),
+    h("div", { class: "grid-2" }, field("Caption style", capStyle), field("Hook title at the start", titleCard)),
     field("Hashtags", tags),
     field("Paid campaign: pay per 1,000 views", rate, "If you clip this creator for a campaign (e.g. on Whop), enter the rate to track earnings on the Monetization page."),
     h("p", { class: "hint" }, "TikTok's Creator Rewards only pays for videos over 1 minute. Pick “1–2 min” for channels you post to TikTok."),

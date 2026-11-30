@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
 
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY, at REAL, kind TEXT, title TEXT, body TEXT, url TEXT, read INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS push_subs (
+  id INTEGER PRIMARY KEY, endpoint TEXT UNIQUE, data TEXT, agent TEXT, created REAL
+);
+
 CREATE TABLE IF NOT EXISTS earnings (
   id INTEGER PRIMARY KEY, at REAL, source TEXT, amount REAL, note TEXT, created REAL
 );

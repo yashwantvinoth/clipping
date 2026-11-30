@@ -2,7 +2,7 @@
 import time
 from datetime import datetime, timedelta
 
-from . import db, jobs, settings
+from . import db, jobs, notify, settings
 
 ACTIVE_POST = ("scheduled", "posting", "processing", "posted")
 
@@ -27,13 +27,17 @@ def on_job_done(job_id: str) -> None:
         new_ids.append(db.insert(
             "clips", job_id=job_id, source_id=opts.get("source_id"), video_title=job.get("title"),
             video_url=job.get("url"), idx=c["index"], file=c["video"], thumb=c["thumb"], title=c["title"],
-            caption=build_caption(c["title"], hashtags), transcript=c.get("text"), duration=c["duration"],
+            caption=(f"{c['caption']}\n\n{hashtags}".strip() if hashtags else c["caption"]) if c.get("caption")
+            else build_caption(c["title"], hashtags), transcript=c.get("text"), duration=c["duration"],
             score=c.get("score"), start=c["start"], status="pending", account_ids=account_ids, created=now))
     if opts.get("video_id"):
         db.update("videos", opts["video_id"], status="done", updated=now)
     who = f" from {source['name']}" if source else ""
     db.log(f"{len(new_ids)} new clips{who} are ready for review: “{job.get('title')}”.", kind="clip",
            ref=f"job:{job_id}", platform=(source or {}).get("platform"))
+    if new_ids and not (source and source.get("auto_approve") and account_ids):
+        notify.notify("clips_ready", f"{len(new_ids)} new clip{'s' if len(new_ids) != 1 else ''} to review",
+                      f"From “{job.get('title') or 'a video'}”{who}.", "#queue")
     if source and source.get("auto_approve") and account_ids:
         for cid in new_ids:
             approve(cid, account_ids)
@@ -46,6 +50,7 @@ def on_job_failed(job_id: str, error: str) -> None:
         db.update("videos", opts["video_id"], status="error", note=error[:300], updated=time.time())
     db.log(f"Clipping failed for “{job.get('title') or job.get('url')}”: {error}", level="error", kind="job",
            ref=f"job:{job_id}")
+    notify.notify("problems", "Clipping failed", f"“{job.get('title') or job.get('url')}”: {error[:150]}", "#clip")
 
 
 def _local(ts: float) -> datetime:

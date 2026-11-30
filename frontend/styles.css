@@ -529,3 +529,28 @@ details.card.guide { gap: 10px; }
 
 /* the hidden attribute always wins over layout display rules */
 [hidden] { display: none !important; }
+
+/* ---------- notifications ---------- */
+.top-actions { display: flex; align-items: center; gap: 6px; }
+.bell { position: relative; padding: 6px; color: var(--text); }
+.bell .icon { width: 22px; height: 22px; }
+.bell-badge { position: absolute; top: 0; right: -2px; }
+.notif a { display: flex; flex-direction: column; gap: 2px; }
+.notif.unread b::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--orange);
+  box-shadow: var(--glow-o); margin-right: 8px; vertical-align: middle; }
+a.banner { display: block; }
+
+/* ---------- caption style picker ---------- */
+.caption-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.cap-style { flex-direction: column; gap: 8px; padding: 12px 8px; background: #000; border: 1px solid #1d2840; }
+.cap-style.on { border-color: var(--orange); box-shadow: var(--glow-o); }
+.cap-preview { font-family: "DejaVu Sans", Arial, sans-serif; font-weight: 800; font-size: 15px; color: #fff; letter-spacing: 0;
+  text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000; }
+.cap-yellow .cap-hl { color: #ffe600; }
+.cap-brand .cap-hl { color: #ff8a1f; }
+.cap-brand .cap-preview { text-shadow: -2px -2px 0 #0a1a40, 2px -2px 0 #0a1a40, -2px 2px 0 #0a1a40, 2px 2px 0 #0a1a40; }
+.cap-green .cap-hl { color: #2ee66b; }
+.cap-clean .cap-preview { color: #c8c8c8; text-shadow: 0 0 3px #000; font-weight: 700; }
+.cap-clean .cap-hl { color: #fff; }
+.cap-boxed .cap-preview { background: rgba(0, 0, 0, .85); padding: 4px 8px; text-shadow: none; outline: 1px solid #333; }
+.cap-boxed .cap-hl { color: #ffe600; }

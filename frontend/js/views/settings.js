@@ -1,11 +1,22 @@
 import { auth, get, post, put } from "../api.js";
 import { copy, field, h, toast, toggle } from "../ui.js";
 
+const GB = (b) => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
+
+async function pushState() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return { supported: false };
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  return { supported: true, reg, sub, permission: Notification.permission };
+}
+
 const MODELS = [["tiny", "Tiny: fastest, rough captions"], ["base", "Base: fast, good (default)"], ["small", "Small: slower, better"],
   ["medium", "Medium: slow, great"], ["large-v3", "Large: slowest, best (GPU recommended)"]];
 
 export async function render(root, params) {
-  const s = await get("/api/settings");
+  const [s, notif, styles, store, dl] = await Promise.all([
+    get("/api/settings"), get("/api/notifications?limit=1"), get("/api/caption-styles"), get("/api/storage"), get("/api/downloader"),
+  ]);
   const locked = new Set(s.env_locked || []);
   const changes = {};
   const set = (k) => (v) => { changes[k] = v; dirty(); };
@@ -61,6 +72,104 @@ export async function render(root, params) {
       field("Speech recognition model", h("select", { class: "input", disabled: locked.has("whisper_model"), onchange: (e) => set("whisper_model")(e.target.value) },
         MODELS.map(([v, l]) => h("option", { value: v, selected: s.whisper_model === v }, l))), "Bigger models are downloaded the first time they're used.")),
   ];
+
+  // ---- notifications
+  const pushBox = h("div", { class: "stack" });
+  async function drawPush() {
+    const st = await pushState().catch(() => ({ supported: false }));
+    const isIOS = /iPhone|iPad/.test(navigator.userAgent);
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    let body;
+    if (!st.supported) {
+      body = h("p", { class: "muted small" }, isIOS && !standalone
+        ? "On iPhone, add ZofaxClipping to your Home Screen first (Share → Add to Home Screen), open it from there, then come back here."
+        : "This browser can't receive push notifications. The Windows app shows pop-ups automatically.");
+    } else if (st.sub) {
+      body = h("div", { class: "row wrap" }, h("span", { class: "status status-ok" }, "✓ On for this device"),
+        h("button", { class: "ghost sm", onclick: async () => { await post("/api/push/test"); toast("Test sent"); } }, "Send test"),
+        h("button", { class: "ghost sm danger-text", onclick: async () => {
+          await post("/api/push/unsubscribe", st.sub.toJSON()); await st.sub.unsubscribe(); toast("Turned off"); drawPush();
+        } }, "Turn off"));
+    } else {
+      body = h("button", { class: "primary-sm", onclick: async () => {
+        try {
+          if (location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+            return toast("Notifications need your secure (https) address. Set up phone access first.");
+          }
+          const perm = await Notification.requestPermission();
+          if (perm !== "granted") return toast("Notifications were blocked. Allow them in your phone's settings.");
+          const { key } = await get("/api/push/key");
+          const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - key.length % 4) % 4)), (c) => c.charCodeAt(0));
+          const sub = await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+          await post("/api/push/subscribe", sub.toJSON());
+          toast("Notifications on"); drawPush();
+        } catch (e) { toast("Couldn't turn on notifications: " + e.message); }
+      } }, "Turn on notifications for this device");
+    }
+    pushBox.replaceChildren(body, h("p", { class: "hint" }, `${notif.devices} device${notif.devices === 1 ? "" : "s"} receiving notifications.`));
+  }
+  drawPush();
+  const off = new Set(notif.off || []);
+  sections.splice(2, 0, h("section", { class: "card stack", id: "notifications" }, h("h2", {}, "Notifications"),
+    h("p", { class: "muted small" }, "Get a ping on your phone (and a pop-up on Windows) when something happens."),
+    pushBox,
+    h("div", { class: "stack" }, Object.entries(notif.kinds).map(([k, label]) => toggle(!off.has(k), async (v) => {
+      v ? off.delete(k) : off.add(k);
+      await put("/api/settings", { notify_off: [...off] });
+    }, label)))));
+
+  // ---- captions
+  sections.splice(4, 0, h("section", { class: "card stack" }, h("h2", {}, "Captions"),
+    h("div", { class: "caption-styles" }, Object.entries(styles).map(([k, label]) => h("button", {
+      type: "button", class: "cap-style cap-" + k + (s.caption_style === k ? " on" : ""), "data-style": k,
+      onclick: (e) => { document.querySelectorAll(".cap-style").forEach((b) => b.classList.toggle("on", b === e.currentTarget)); set("caption_style")(k); },
+    }, h("span", { class: "cap-preview" }, "THIS IS ", h("span", { class: "cap-hl" }, "HUGE")), h("span", { class: "small" }, label)))),
+    toggle(!!s.title_card, set("title_card"), "Show the clip's hook title at the top for the first few seconds"),
+    h("p", { class: "hint" }, "Applies to new clips. Each channel can override this in its settings.")));
+
+  // ---- smart clips (AI)
+  const aiKey = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: s.anthropic_api_key ? "•••••• (saved, type to replace)" : "sk-ant-…",
+    oninput: (e) => set("anthropic_api_key")(e.target.value) });
+  const aiModel = h("select", { class: "input", onchange: (e) => set("ai_model")(e.target.value) },
+    [["claude-opus-5-5", "Claude Opus 5.5: best picks (default)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5: cheaper"], ["claude-haiku-5-5", "Claude Haiku 5.5: cheapest"]]
+      .map(([v, l]) => h("option", { value: v, selected: s.ai_model === v }, l)));
+  sections.splice(5, 0, h("section", { class: "card stack" }, h("h2", {}, "Smart clips (AI)"),
+    h("p", { class: "muted small" }, "Optional. With an Anthropic API key, Claude reads each transcript, picks the most viral moments and writes the titles, captions and hashtags. "
+      + "Without a key, the free built-in picker is used. Roughly a few cents per hour of video with Opus, less with Sonnet or Haiku."),
+    field("Anthropic API key", aiKey, "Get one at console.anthropic.com → API keys. Stored only on your PC."),
+    field("Model", aiModel),
+    toggle(!!s.ai_enabled, set("ai_enabled"), "Use Smart clips when a key is set"),
+    h("button", { class: "ghost", onclick: async (e) => {
+      e.target.disabled = true; e.target.textContent = "Testing…";
+      try { const r = await post("/api/ai/test"); toast(`Works! Example title: “${r.title}”`); }
+      catch (ex) { toast(ex.message); }
+      e.target.disabled = false; e.target.textContent = "Test (save the key first)";
+    } }, "Test (save the key first)")));
+
+  // ---- storage
+  const used = h("div", { class: "source-stats" },
+    h("div", {}, h("b", {}, GB(store.clips_bytes)), h("span", { class: "muted small" }, "clips")),
+    h("div", {}, h("b", {}, GB(store.models_bytes)), h("span", { class: "muted small" }, "AI models")),
+    h("div", {}, h("b", {}, GB(store.disk_free)), h("span", { class: "muted small" }, "free on disk")));
+  sections.push(h("section", { class: "card stack" }, h("h2", {}, "Storage"), used,
+    field("Delete clip videos after (days)", num("keep_days", { min: 0, max: 365 }),
+      "Only videos you no longer need (posted, rejected or unused). Clips waiting for review or scheduled are never deleted. Thumbnails and stats are kept. 0 = never."),
+    h("button", { class: "ghost", onclick: async () => {
+      const r = await post("/api/storage/cleanup", { days: Number(s.keep_days ?? 14) });
+      toast(r.cleaned ? `Freed ${GB(r.freed_bytes)}` : "Nothing to clean up yet");
+    } }, "Clean up now"),
+    h("p", { class: "hint" }, "Data folder: " + store.data_dir)));
+
+  // ---- downloader
+  sections.push(h("section", { class: "card stack" }, h("h2", {}, "Video downloader"),
+    h("p", { class: "muted small" }, `Version ${dl.current}. YouTube changes often, and an old downloader stops working. Keep this on so it updates itself daily.`),
+    toggle(!!s.auto_update_downloader, set("auto_update_downloader"), "Update automatically"),
+    h("button", { class: "ghost", onclick: async (e) => {
+      e.target.disabled = true;
+      try { const r = await post("/api/downloader/update"); toast(r.updated ? `Updated to ${r.latest}` : `Up to date (${r.current})`); }
+      catch (ex) { toast(ex.message); }
+      e.target.disabled = false;
+    } }, "Check for updates now")));
 
   if (s.desktop && "start_with_windows" in s) {
     sections.push(h("section", { class: "card stack" }, h("h2", {}, "Windows"),

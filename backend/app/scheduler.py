@@ -3,7 +3,7 @@ import threading
 import time
 import traceback
 
-from . import db, jobs, settings, sources
+from . import db, jobs, notify, settings, sources, storage, updater
 from .platforms import get as platform
 from .platforms.base import PlatformError
 
@@ -12,7 +12,7 @@ STATS_EVERY = 3 * 3600
 PROFILE_EVERY = 6 * 3600
 MAX_ATTEMPTS = 3
 
-_last = {"stats": 0.0, "profiles": 0.0}
+_last = {"stats": 0.0, "profiles": 0.0, "cleanup": 0.0, "updater": 0.0}
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 _lock = threading.Lock()  # one automation pass at a time
@@ -31,6 +31,9 @@ def fresh(account: dict) -> dict:
                 db.update("accounts", account["id"], status="reauth", error=str(e))
                 db.log(f"{account['name']} ({db.pname(account['platform'])}) needs re-linking: {e}", level="error",
                        kind="account", platform=account["platform"], ref=f"account:{account['id']}")
+                notify.notify("problems", "Account needs re-linking",
+                              f"{account['name']} on {db.pname(account['platform'])}. Posts to it will fail until you re-link.",
+                              "#accounts")
                 raise PlatformError(f"{account['name']}: access expired. Re-link this account.", auth=True,
                                     retry=False) from e
             return account
@@ -58,6 +61,8 @@ def _fail(post: dict, account: dict, e: Exception) -> None:
         db.update("posts", post["id"], status="failed", attempts=attempts, error=str(e)[:500])
         db.log(f"Couldn't post to {account['name']} ({account['platform']}): {e}", level="error", kind="post",
                ref=f"post:{post['id']}", platform=account["platform"])
+        notify.notify("problems", "Post failed", f"{account['name']} ({db.pname(account['platform'])}): {str(e)[:150]}",
+                      "#queue?tab=failed")
 
 
 def post_due() -> None:
@@ -103,6 +108,8 @@ def _log_posted(post_id: int) -> None:
         note = " (sent to your TikTok drafts: open TikTok to post it)"
     db.log(f"Posted “{p['title']}” to {p['account_name']} on {db.pname(p['platform'])}{note}.", kind="post",
            ref=f"post:{post_id}", platform=p["platform"], detail={"url": p["url"], "privacy": p["privacy"]})
+    notify.notify("posted", f"Posted to {db.pname(p['platform'])}", f"“{p['title']}” on {p['account_name']}{note}.",
+                  "#queue?tab=posted")
 
 
 def poll_processing() -> None:
@@ -197,16 +204,35 @@ def collect_stats(force: bool = False) -> None:
                 except Exception as e:  # noqa: BLE001  (e.g. account linked before analytics access was added)
                     data.pop("monetization", None)
                     print(f"monetization stats unavailable for {a['name']}: {e}", flush=True)
+            try:
+                data = notify.check_milestones({**a, "followers": prof.get("followers"), "data": data})
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
             db.update("accounts", a["id"], name=prof.get("name") or a["name"], avatar=prof.get("avatar") or a["avatar"],
                       followers=prof.get("followers"), data=data)
             if prof.get("followers") is not None:
                 db.insert("account_stats", account_id=a["id"], at=now, followers=prof["followers"])
 
 
+def housekeeping() -> None:
+    now = time.time()
+    if now - _last["cleanup"] > 6 * 3600:
+        _last["cleanup"] = now
+        days = int(settings.get("keep_days") or 0)
+        if days > 0:
+            storage.cleanup(days)
+    if settings.get("auto_update_downloader") and now - _last["updater"] > 24 * 3600:
+        _last["updater"] = now
+        try:
+            updater.check(update=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"downloader update check failed: {e}", flush=True)
+
+
 def tick(force_sources: bool = False) -> None:
     with _lock:
         status["last_tick"] = time.time()
-        steps = [refresh_tokens, poll_processing, collect_stats]
+        steps = [refresh_tokens, poll_processing, collect_stats, housekeeping]
         if settings.get("automation_enabled"):
             steps = [lambda: check_sources(force_sources), post_due] + steps
         for step in steps:

@@ -161,6 +161,11 @@ def run_desktop(minimized: bool):
         pystray.MenuItem("Quit ZofaxClipping", quit_app),
     ))
     tray.run_detached()
+    try:  # Windows pop-up notifications for new clips, posts, problems and milestones
+        from app import notify
+        notify.desktop_hooks.append(lambda title, body: tray.notify(body, title))
+    except Exception:  # noqa: BLE001
+        pass
     webview.start(private_mode=False, storage_path=str(DATA / "webview"))
     try:
         tray.stop()

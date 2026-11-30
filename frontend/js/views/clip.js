@@ -51,7 +51,8 @@ export async function render(root, params) {
         } }, "✕")),
       active ? h("div", { class: "progress" }, h("div", { class: "progress-fill", style: { width: `${Math.max(3, j.progress * 100)}%` } })) : null,
       j.error ? h("p", { class: "error" }, j.error) : null,
-      j.clips.length ? h("div", { class: "mini-clips" }, j.clips.map((c) => clipTile(j, c))) : null,
+      j.cleaned ? h("p", { class: "muted small" }, "These clip videos were cleaned up to save space (thumbnails and stats are kept).") : null,
+      j.clips.length && !j.cleaned ? h("div", { class: "mini-clips" }, j.clips.map((c) => clipTile(j, c))) : null,
       j.status === "done" && j.clips.length ? h("a", { class: "button ghost", href: "#queue" }, "Review & post →") : null);
   }
 

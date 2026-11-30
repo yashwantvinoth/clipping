@@ -19,7 +19,12 @@ how they do.
 | **Schedule** | Approved clips are spread out: a gap between posts, posting hours and a daily cap per platform. Failed posts retry automatically. |
 | **Accounts** | Link several YouTube, TikTok and Instagram accounts. Tokens renew automatically. You're told when an account needs re-linking. |
 | **Stats** | Views per day by platform, top clips, best channels to clip, follower growth. Refreshed every 3 hours. |
-| **Activity** | A log of everything ZofaxClipping did and why anything failed. |
+| **History** | Every action, yours and automatic, with filters (category, who, type, platform, date, search) and CSV export. |
+| **Monetization** | Progress toward YouTube Partner Program, TikTok Creator Rewards and Instagram programs, ETAs, tips, campaign earnings, a payouts log and how-to guides. |
+| **Notifications** | Push notifications on your iPhone, pop-ups on Windows and an in-app bell for new clips, posts, problems and milestones. |
+| **Caption styles** | Five looks (bold yellow, neon orange, green pop, clean white, boxed) plus an optional hook title at the start of each clip. |
+| **Smart clips (optional)** | Add an Anthropic API key and Claude picks the moments and writes titles, captions and hashtags. Falls back to the free picker. |
+| **Self-maintaining** | Old clip videos are cleaned up automatically and the video downloader updates itself daily, so YouTube changes don't break it. |
 
 ## Get started
 

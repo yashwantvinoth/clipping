@@ -15,6 +15,7 @@ class Moment:
     score: float
     text: str
     title: str
+    caption: str | None = None  # set when an AI picked the moment
 
     @property
     def duration(self) -> float:
