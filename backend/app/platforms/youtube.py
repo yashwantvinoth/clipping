@@ -33,7 +33,7 @@ def _token(data: dict) -> dict:
 def exchange(code: str, redirect_uri: str) -> dict:
     t = _token({"code": code, "redirect_uri": redirect_uri, "grant_type": "authorization_code"})
     if not t.get("refresh_token"):
-        raise PlatformError("Google didn't return a refresh token. Remove Clipper's access at "
+        raise PlatformError("Google didn't return a refresh token. Remove ZofaxClipping's access at "
                             "myaccount.google.com/permissions and link again.", retry=False)
     acct = {"access_token": t["access_token"], "refresh_token": t["refresh_token"],
             "expires_at": time.time() + t.get("expires_in", 3600)}

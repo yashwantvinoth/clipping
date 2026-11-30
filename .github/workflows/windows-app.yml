@@ -39,14 +39,14 @@ jobs:
       - name: Smoke test (engine starts and answers)
         shell: pwsh
         run: |
-          $p = Start-Process dist\Clipper\Clipper.exe -ArgumentList "--headless" -PassThru
+          $p = Start-Process dist\ZofaxClipping\ZofaxClipping.exe -ArgumentList "--headless" -PassThru
           $ok = $false
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep 2
             try { $r = Invoke-RestMethod http://127.0.0.1:8000/api/health; if ($r.ok) { $ok = $true; break } } catch {}
           }
           Stop-Process $p -Force
-          if (-not $ok) { Get-Content "$env:LOCALAPPDATA\Clipper\clipper.log" -ErrorAction SilentlyContinue; throw "engine did not start" }
+          if (-not $ok) { Get-Content "$env:LOCALAPPDATA\ZofaxClipping\clipper.log" -ErrorAction SilentlyContinue; throw "engine did not start" }
       - name: Build installer
         shell: pwsh
         run: |
@@ -54,10 +54,10 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" desktop\installer.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: Clipper-Setup
-          path: dist/Clipper-Setup.exe
+          name: ZofaxClipping-Setup
+          path: dist/ZofaxClipping-Setup.exe
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Clipper-Setup.exe
+          files: dist/ZofaxClipping-Setup.exe

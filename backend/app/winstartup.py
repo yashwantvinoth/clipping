@@ -2,7 +2,7 @@
 import sys
 
 KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-NAME = "Clipper"
+NAME = "ZofaxClipping"
 
 
 def _cmd() -> str:

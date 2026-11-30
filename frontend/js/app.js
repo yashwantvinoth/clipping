@@ -74,9 +74,9 @@ async function route() {
   if (app.cleanup) { try { app.cleanup(); } catch {} app.cleanup = null; }
   app.route = name;
   markActive(name);
-  $("#page-title").textContent = name === "home" ? "Clipper" : r.title;
+  $("#page-title").textContent = name === "home" ? "ZofaxClipping" : r.title;
   $("#page-title-desk").textContent = r.title;
-  document.title = name === "home" ? "Clipper" : `${r.title} · Clipper`;
+  document.title = name === "home" ? "ZofaxClipping" : `${r.title} · ZofaxClipping`;
   const view = $("#view");
   view.replaceChildren(h("div", { class: "loading" }, "Loading…"));
   try {
@@ -119,14 +119,14 @@ function askPassword() {
     e.preventDefault();
     auth.set(input.value.trim());
     try { await api("/api/auth"); m.close(); route(); refreshBadges(); } catch { err.hidden = false; }
-  } }, h("h2", {}, "Password"), h("p", { class: "muted" }, "Enter the password you set in Clipper's settings."), input, err,
+  } }, h("h2", {}, "Password"), h("p", { class: "muted" }, "Enter the password you set in ZofaxClipping's settings."), input, err,
     h("button", { class: "primary", type: "submit" }, "Unlock"));
   const m = modal(form);
   setTimeout(() => input.focus(), 50);
 }
 window.addEventListener("clipper:auth", askPassword);
 
-/* Android "Share to Clipper": jump to the Clip page with the link filled in. */
+/* Android "Share to ZofaxClipping": jump to the Clip page with the link filled in. */
 function handleShared() {
   const p = new URLSearchParams(location.search);
   const raw = [p.get("url"), p.get("text"), p.get("title")].filter(Boolean).join(" ");

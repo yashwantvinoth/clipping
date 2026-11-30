@@ -33,7 +33,7 @@ async def lifespan(_app):
     scheduler.stop()
 
 
-app = FastAPI(title="Clipper", version=VERSION, lifespan=lifespan)
+app = FastAPI(title="ZofaxClipping", version=VERSION, lifespan=lifespan)
 
 
 def check_token(x_access_token: str | None = Header(default=None), token: str | None = Query(default=None)):
@@ -407,10 +407,10 @@ def _page(title: str, msg: str, ok: bool) -> HTMLResponse:
     color = "#2fbf71" if ok else "#ff6b6b"
     return HTMLResponse(f"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title>
-<body style="font-family:system-ui;background:#0d0d12;color:#f3f3f7;display:grid;place-items:center;min-height:90vh;margin:0;padding:16px">
+<body style="font-family:system-ui;background:#000;color:#f3f3f7;display:grid;place-items:center;min-height:90vh;margin:0;padding:16px">
 <div style="max-width:420px;text-align:center"><div style="font-size:48px;color:{color}">{'✓' if ok else '!'}</div>
 <h2>{html.escape(title)}</h2><p style="color:#9a9aab">{html.escape(msg)}</p>
-<p><a href="/#accounts" style="color:#ffcf1a">Back to Clipper</a></p></div>
+<p><a href="/#accounts" style="color:#ff8a1f">Back to ZofaxClipping</a></p></div>
 <script>setTimeout(()=>{{try{{window.close()}}catch(e){{}}}},{1500 if ok else 60000})</script>""",
                         status_code=200 if ok else 400)
 
@@ -419,7 +419,7 @@ def _page(title: str, msg: str, ok: bool) -> HTMLResponse:
 def oauth_callback(name: str, state: str = "", code: str = "", error: str = "", error_description: str = ""):
     saved = _states.pop(state, None)
     if not saved or saved[0] != name:
-        return _page("Link expired", "Start linking the account again from Clipper.", False)
+        return _page("Link expired", "Start linking the account again from ZofaxClipping.", False)
     if error or not code:
         return _page("Not linked", error_description or error or "Sign-in was cancelled.", False)
     try:

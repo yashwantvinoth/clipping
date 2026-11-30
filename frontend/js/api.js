@@ -1,4 +1,4 @@
-// Talks to the Clipper engine. Handles the optional password.
+// Talks to the ZofaxClipping engine. Handles the optional password.
 const state = { token: "" };
 try { state.token = localStorage.getItem("clipper-token") || ""; } catch {}
 

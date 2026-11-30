@@ -1,5 +1,5 @@
-; Inno Setup script: builds Clipper-Setup.exe from the PyInstaller output in dist\Clipper.
-; Installs per-user (no admin prompt). Your data (clips, accounts) lives in %LOCALAPPDATA%\Clipper
+; Inno Setup script: builds ZofaxClipping-Setup.exe from the PyInstaller output in dist\ZofaxClipping.
+; Installs per-user (no admin prompt). Your data (clips, accounts) lives in %LOCALAPPDATA%\ZofaxClipping
 ; and is kept on uninstall.
 #define AppVersion GetEnv("CLIPPER_VERSION")
 #if AppVersion == ""
@@ -8,17 +8,17 @@
 
 [Setup]
 AppId={{6B1E7C1E-2F4A-4C8B-9E0B-3C1A7D5E9F21}
-AppName=Clipper
+AppName=ZofaxClipping
 AppVersion={#AppVersion}
-AppPublisher=Clipper
-DefaultDirName={localappdata}\Programs\Clipper
-DefaultGroupName=Clipper
+AppPublisher=ZofaxClipping
+DefaultDirName={localappdata}\Programs\ZofaxClipping
+DefaultGroupName=ZofaxClipping
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist
-OutputBaseFilename=Clipper-Setup
+OutputBaseFilename=ZofaxClipping-Setup
 SetupIconFile=icon.ico
-UninstallDisplayIcon={app}\Clipper.exe
+UninstallDisplayIcon={app}\ZofaxClipping.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -28,21 +28,21 @@ CloseApplications=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: "startup"; Description: "Start Clipper when Windows starts (recommended, so new uploads get clipped)"; GroupDescription: "Startup:"
+Name: "startup"; Description: "Start ZofaxClipping when Windows starts (recommended, so new uploads get clipped)"; GroupDescription: "Startup:"
 
 [Files]
-Source: "..\dist\Clipper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\ZofaxClipping\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Clipper"; Filename: "{app}\Clipper.exe"
-Name: "{group}\Uninstall Clipper"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\Clipper"; Filename: "{app}\Clipper.exe"; Tasks: desktopicon
+Name: "{group}\ZofaxClipping"; Filename: "{app}\ZofaxClipping.exe"
+Name: "{group}\Uninstall ZofaxClipping"; Filename: "{uninstallexe}"
+Name: "{userdesktop}\ZofaxClipping"; Filename: "{app}\ZofaxClipping.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Clipper"; ValueData: """{app}\Clipper.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ZofaxClipping"; ValueData: """{app}\ZofaxClipping.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
-Filename: "{app}\Clipper.exe"; Description: "Open Clipper now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ZofaxClipping.exe"; Description: "Open ZofaxClipping now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{cmd}"; Parameters: "/C taskkill /IM Clipper.exe /F"; Flags: runhidden; RunOnceId: "KillClipper"
+Filename: "{cmd}"; Parameters: "/C taskkill /IM ZofaxClipping.exe /F"; Flags: runhidden; RunOnceId: "KillZofaxClipping"

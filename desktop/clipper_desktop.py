@@ -1,9 +1,9 @@
-"""Clipper for Windows: runs the engine in the background, shows the dashboard in a native
+"""ZofaxClipping for Windows: runs the engine in the background, shows the dashboard in a native
 window, and lives in the system tray so automation keeps running when the window is closed.
 
-    Clipper.exe              open normally
-    Clipper.exe --minimized  start in the tray (used by "Start with Windows")
-    Clipper.exe --headless   engine only, no window or tray (for servers / testing)
+    ZofaxClipping.exe              open normally
+    ZofaxClipping.exe --minimized  start in the tray (used by "Start with Windows")
+    ZofaxClipping.exe --headless   engine only, no window or tray (for servers / testing)
 """
 import ctypes
 import json
@@ -16,7 +16,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-APP = "Clipper"
+APP = "ZofaxClipping"
 PORT = int(os.environ.get("CLIPPER_PORT", "8000"))
 HOST = os.environ.get("CLIPPER_HOST", "127.0.0.1")
 FROZEN = getattr(sys, "frozen", False)
@@ -129,7 +129,7 @@ def run_desktop(minimized: bool):
         if not state.get("told"):
             state["told"] = True
             try:
-                tray.notify("Clipper is still running in the tray. Right-click the icon to quit.", APP)
+                tray.notify("ZofaxClipping is still running in the tray. Right-click the icon to quit.", APP)
             except Exception:  # noqa: BLE001
                 pass
         return False  # keep running in the tray
@@ -154,11 +154,11 @@ def run_desktop(minimized: bool):
 
     icon_path = BASE / "frontend" / "icons" / "icon-192.png"
     tray = pystray.Icon(APP, Image.open(icon_path), APP, menu=pystray.Menu(
-        pystray.MenuItem("Open Clipper", show, default=True),
+        pystray.MenuItem("Open ZofaxClipping", show, default=True),
         pystray.MenuItem("Open in browser", open_browser),
         pystray.MenuItem("Automation on", toggle_automation, checked=lambda _i: automation_on()),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Quit Clipper", quit_app),
+        pystray.MenuItem("Quit ZofaxClipping", quit_app),
     ))
     tray.run_detached()
     webview.start(private_mode=False, storage_path=str(DATA / "webview"))
@@ -184,7 +184,7 @@ def main():
     server = start_server()
     stop = threading.Event()
     threading.Thread(target=keep_awake_loop, args=(stop,), daemon=True).start()
-    print(f"Clipper running at {URL} (data: {DATA})", flush=True)
+    print(f"ZofaxClipping running at {URL} (data: {DATA})", flush=True)
     try:
         if "--headless" in args:
             while True:

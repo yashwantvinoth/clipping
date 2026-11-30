@@ -23,7 +23,7 @@ export async function render(root, params) {
 
   const sections = [
     h("section", { class: "card stack", id: "security" }, h("h2", {}, "Password"),
-      h("p", { class: "muted small" }, "Anyone who can reach Clipper needs this password. Set one before connecting your phone."),
+      h("p", { class: "muted small" }, "Anyone who can reach ZofaxClipping needs this password. Set one before connecting your phone."),
       field("Password", pw)),
 
     h("section", { class: "card stack", id: "access" }, h("h2", {}, "Phone access"),
@@ -64,8 +64,8 @@ export async function render(root, params) {
 
   if (s.desktop && "start_with_windows" in s) {
     sections.push(h("section", { class: "card stack" }, h("h2", {}, "Windows"),
-      toggle(!!s.start_with_windows, set("start_with_windows"), "Start Clipper when Windows starts"),
-      h("p", { class: "muted small" }, "Closing the window keeps Clipper running in the system tray (near the clock). It also stops the PC from going to sleep while automation is on.")));
+      toggle(!!s.start_with_windows, set("start_with_windows"), "Start ZofaxClipping when Windows starts"),
+      h("p", { class: "muted small" }, "Closing the window keeps ZofaxClipping running in the system tray (near the clock). It also stops the PC from going to sleep while automation is on.")));
   }
   sections.push(h("section", { class: "card stack" }, h("h2", {}, "This device"),
     h("button", { class: "ghost", onclick: () => { auth.clear(); location.reload(); } }, "Sign out on this device")));

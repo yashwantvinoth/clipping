@@ -40,9 +40,9 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
-    name="Clipper",
+    name="ZofaxClipping",
     icon=str(ROOT / "desktop" / "icon.ico"),
     console=False,
     version=None,
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="Clipper")
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="ZofaxClipping")

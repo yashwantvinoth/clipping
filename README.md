@@ -1,8 +1,8 @@
-# Clipper
+# ZofaxClipping
 
 Pick YouTube channels and Twitch streamers. Whenever they upload a video or finish a stream,
-Clipper cuts it into vertical, captioned short clips. You approve them from your phone, and
-Clipper posts them to **YouTube Shorts, TikTok and Instagram Reels** on a schedule and tracks
+ZofaxClipping cuts it into vertical, captioned short clips. You approve them from your phone, and
+ZofaxClipping posts them to **YouTube Shorts, TikTok and Instagram Reels** on a schedule and tracks
 how they do.
 
 - **Windows app:** the engine plus the full dashboard. Runs in the tray so it keeps working.
@@ -19,11 +19,11 @@ how they do.
 | **Schedule** | Approved clips are spread out: a gap between posts, posting hours and a daily cap per platform. Failed posts retry automatically. |
 | **Accounts** | Link several YouTube, TikTok and Instagram accounts. Tokens renew automatically. You're told when an account needs re-linking. |
 | **Stats** | Views per day by platform, top clips, best channels to clip, follower growth. Refreshed every 3 hours. |
-| **Activity** | A log of everything Clipper did and why anything failed. |
+| **Activity** | A log of everything ZofaxClipping did and why anything failed. |
 
 ## Get started
 
-1. **Install the Windows app:** download `Clipper-Setup.exe` (see [Building](#building-the-windows-app))
+1. **Install the Windows app:** download `ZofaxClipping-Setup.exe` (see [Building](#building-the-windows-app))
    and run it. Windows may show "Windows protected your PC" because the app isn't code-signed:
    click **More info → Run anyway**.
 2. **Follow the checklist on the Home screen:**
@@ -41,7 +41,7 @@ how they do.
   Google and TikTok both offer a free review. Until then, YouTube uploads are private (switch
   them to public in YouTube Studio) and TikTok posts are "Only me" (or use Drafts mode and
   tap Post in TikTok). Instagram works publicly right away for your own account.
-- **The PC must stay on.** Clipper stops it from sleeping while automation is on.
+- **The PC must stay on.** ZofaxClipping stops it from sleeping while automation is on.
 - **Only clip content you have the rights to use**, or that a clipping campaign allows.
   Reposting other people's videos without permission gets accounts struck or banned.
 - Keep **review on** at first. Platforms can throttle accounts that post lots of
@@ -50,7 +50,7 @@ how they do.
 ## Building the Windows app
 
 **Automatically:** every push to GitHub runs `.github/workflows/windows-app.yml`, which tests,
-builds and smoke-tests the app on Windows, then uploads **Clipper-Setup** as a download on the
+builds and smoke-tests the app on Windows, then uploads **ZofaxClipping-Setup** as a download on the
 Actions run. Pushing a tag like `v2.0.0` also attaches it to a GitHub Release.
 
 **On your own PC:** install Python 3.12 and Inno Setup 6, then in PowerShell from this folder:
@@ -59,7 +59,7 @@ Actions run. Pushing a tag like `v2.0.0` also attaches it to a GitHub Release.
 powershell -ExecutionPolicy Bypass -File desktop\build_windows.ps1
 ```
 
-The result is `dist\Clipper-Setup.exe`.
+The result is `dist\ZofaxClipping-Setup.exe`.
 
 ## Run without the Windows app (Docker / Linux / Mac)
 
@@ -88,7 +88,7 @@ Most settings are in the app (Settings). These environment variables override th
 | `WHISPER_DEVICE` | `auto` | `cuda` to use an NVIDIA GPU |
 | `CLIPPER_PORT` | `8000` | Port (Windows app) |
 
-Your data (clips, database, models) is stored in `%LOCALAPPDATA%\Clipper` on Windows, or in `./data` otherwise.
+Your data (clips, database, models) is stored in `%LOCALAPPDATA%\ZofaxClipping` on Windows, or in `./data` otherwise.
 
 ## Project layout
 

@@ -10,17 +10,17 @@ export async function render(root) {
     ]);
     const steps = [
       { done: !!settings.access_token, label: "Set a password", text: "Required before your iPhone can connect.", href: "#settings" },
-      { done: (settings.public_url || "").startsWith("https://"), label: "Set up phone access", text: "Gives Clipper a secure web address your iPhone can reach.", href: "#settings?section=access" },
-      { done: Object.values(platforms).some((p) => p.configured), label: "Add a developer app", text: "Free keys from Google, TikTok or Meta so Clipper can post for you.", href: "#accounts" },
+      { done: (settings.public_url || "").startsWith("https://"), label: "Set up phone access", text: "Gives ZofaxClipping a secure web address your iPhone can reach.", href: "#settings?section=access" },
+      { done: Object.values(platforms).some((p) => p.configured), label: "Add a developer app", text: "Free keys from Google, TikTok or Meta so ZofaxClipping can post for you.", href: "#accounts" },
       { done: accounts.length > 0, label: "Link an account", text: "Connect the YouTube, TikTok or Instagram account to post to.", href: "#accounts" },
-      { done: sources.length > 0, label: "Pick a channel or streamer", text: "Clipper clips their new uploads automatically.", href: "#sources" },
+      { done: sources.length > 0, label: "Pick a channel or streamer", text: "ZofaxClipping clips their new uploads automatically.", href: "#sources" },
     ];
     const left = steps.filter((s) => !s.done).length;
 
     const kids = [];
     if (!o.automation_enabled) {
       kids.push(h("div", { class: "banner warn" }, h("div", {}, h("b", {}, "Automation is paused. "),
-        "Clipper isn't checking channels or posting."),
+        "ZofaxClipping isn't checking channels or posting."),
         h("button", { class: "primary-sm", onclick: async () => { await post("/api/automation", { enabled: true }); toast("Resumed"); refreshBadges(); draw(); } }, "Resume")));
     }
     if (o.accounts_need_attention) {

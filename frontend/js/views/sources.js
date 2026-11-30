@@ -12,7 +12,7 @@ export async function render(root) {
     const add = h("button", { class: "primary-sm", onclick: () => editor() }, "+ Add channel or streamer");
     if (!list.length) {
       root.replaceChildren(empty("No channels yet",
-        "Add a YouTube channel or a Twitch streamer. When they upload a video or finish a stream, Clipper clips it automatically.", add));
+        "Add a YouTube channel or a Twitch streamer. When they upload a video or finish a stream, ZofaxClipping clips it automatically.", add));
       return;
     }
     root.replaceChildren(h("div", { class: "row between" }, h("p", { class: "muted small" }, `Watching ${list.filter((s) => s.enabled).length} of ${list.length}`), add),

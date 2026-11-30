@@ -1,4 +1,4 @@
-# Builds dist\Clipper-Setup.exe on a Windows PC.
+# Builds dist\ZofaxClipping-Setup.exe on a Windows PC.
 # Needs: Python 3.12 (python.org, tick "Add to PATH") and Inno Setup 6 (jrsoftware.org/isdl.php).
 # Run from the repo root in PowerShell:   powershell -ExecutionPolicy Bypass -File desktop\build_windows.ps1
 $ErrorActionPreference = "Stop"
@@ -25,4 +25,4 @@ if (-not (Test-Path $iscc)) { throw "Inno Setup 6 not found. Install it from htt
 & $iscc desktop\installer.iss
 
 Write-Host ""
-Write-Host "Done: dist\Clipper-Setup.exe"
+Write-Host "Done: dist\ZofaxClipping-Setup.exe"
