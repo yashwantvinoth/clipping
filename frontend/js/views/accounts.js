@@ -66,9 +66,9 @@ export async function render(root) {
     const inputs = KEYS[p].map(([k, label]) => [k, h("input", { class: "input", type: k.includes("secret") ? "password" : "text", autocomplete: "off",
       placeholder: k.includes("secret") && settings[k] ? "•••••• (saved, type to replace)" : "", value: !k.includes("secret") ? settings[k] || "" : "" }), label]);
     const steps = {
-      youtube: ["Go to console.cloud.google.com and create a project (free).", "APIs & Services → Library → enable “YouTube Data API v3”.",
-        "OAuth consent screen → External → add your Google account as a test user, then Publish the app (so access doesn't expire after 7 days).",
-        "Credentials → Create credentials → OAuth client ID → Web application. Add the redirect URI below.", "Paste the Client ID and secret here."],
+      youtube: ["Go to console.cloud.google.com and create a project (free).", "Search for and enable “YouTube Data API v3”, then also enable “YouTube Analytics API” (for exact monetization numbers).",
+        "☰ → APIs & Services → OAuth consent screen → Get started: name it, Audience External. Then Audience → add your Google account as a test user, and click Publish app (so access doesn't expire after 7 days).",
+        "Clients (or Credentials) → Create client → Web application. Under Authorized redirect URIs, add the address below. Copy the Client ID and secret it shows.", "Paste the Client ID and secret here."],
       tiktok: ["Go to developers.tiktok.com, log in and create an app.", "Add the products “Login Kit” and “Content Posting API” (turn on Direct Post).",
         "Add the scopes user.info.basic, user.info.stats, video.publish, video.upload, video.list.", "Set the redirect URI below (it must be https).", "Paste the Client key and secret here."],
       instagram: ["Switch your Instagram to a Professional (Business or Creator) account in the Instagram app.", "Go to developers.facebook.com → My Apps → Create app → Other → Business.",

@@ -4,7 +4,8 @@ You create your own free "developer app" with Google so ZofaxClipping can upload
 stats for your channel. It takes about 10 minutes.
 
 1. Go to <https://console.cloud.google.com/> and create a new project (e.g. "ZofaxClipping").
-2. **APIs & Services → Library**: search for **YouTube Data API v3** and click **Enable**.
+2. Use the search bar to find **YouTube Data API v3** and click **Enable**. Do the same for
+   **YouTube Analytics API** (it gives exact watch hours and Shorts views on the Monetization page).
 3. **APIs & Services → OAuth consent screen** (Google Auth Platform):
    - User type: **External**. App name: ZofaxClipping. Add your email.
    - **Audience → Test users**: add the Google account that owns your channel.
