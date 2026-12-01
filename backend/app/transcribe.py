@@ -3,6 +3,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
+
 from . import config
 from .models import Word
 
@@ -27,7 +29,10 @@ def _get_model():
 
 def transcribe(wav: Path, progress: Callable[[float], None]) -> tuple[list[Word], str]:
     model = _get_model()
-    segments, info = model.transcribe(str(wav), word_timestamps=True, vad_filter=True)
+    # Pass the audio as samples rather than a file path: faster-whisper's own file decoding goes
+    # through PyAV, and newer PyAV versions break it ("unexpected keyword argument 'metadata_errors'").
+    audio = load_wav(wav)
+    segments, info = model.transcribe(audio, word_timestamps=True, vad_filter=True)
     words: list[Word] = []
     total = info.duration or 1.0
     for seg in segments:
@@ -37,3 +42,12 @@ def transcribe(wav: Path, progress: Callable[[float], None]) -> tuple[list[Word]
                 words.append(Word(float(w.start), float(w.end), text))
         progress(min(seg.end / total, 1.0))
     return words, info.language
+
+
+def load_wav(wav: Path) -> np.ndarray:
+    """16 kHz mono 16-bit PCM wav (as written by media.extract_audio) -> float32 samples in [-1, 1]."""
+    data = wav.read_bytes()
+    # Find the "data" chunk instead of assuming a 44-byte header.
+    pos = data.find(b"data", 12)
+    start = pos + 8 if pos != -1 else 44
+    return np.frombuffer(data[start:], dtype=np.int16).astype(np.float32) / 32768.0

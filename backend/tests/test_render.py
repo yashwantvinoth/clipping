@@ -62,3 +62,29 @@ def test_render_all_layouts(wide_video, tmp_path):
         assert 7.5 <= dur <= 8.5
         assert thumb.stat().st_size > 1000
         assert not (tmp_path / "captions.ass").exists()
+
+
+def test_transcribe_passes_samples_not_path(wide_video, tmp_path, monkeypatch):
+    """faster-whisper must get audio samples (not a file path) so it never decodes through PyAV."""
+    import numpy as np
+
+    from app import transcribe
+    from app.media import extract_audio
+    wav = tmp_path / "a.wav"
+    extract_audio(wide_video, wav)
+    audio = transcribe.load_wav(wav)
+    assert audio.dtype == np.float32 and abs(len(audio) / 16000 - 40) < 0.5 and float(np.abs(audio).max()) <= 1.0
+
+    class Info:
+        duration = 40.0
+        language = "en"
+
+    class FakeModel:
+        def transcribe(self, audio, **kw):
+            assert isinstance(audio, np.ndarray), "expected samples"
+            assert kw["word_timestamps"] is True
+            return iter([]), Info()
+
+    monkeypatch.setattr(transcribe, "_get_model", lambda: FakeModel())
+    words, _ = transcribe.transcribe(wav, lambda f: None)
+    assert words == []
