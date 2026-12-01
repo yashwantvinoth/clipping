@@ -41,6 +41,24 @@ async def lifespan(_app):
 app = FastAPI(title=APP_NAME, version=VERSION, lifespan=lifespan)
 
 
+VERIFY_RE = re.compile(r"^(tiktok[A-Za-z0-9_-]{4,80}\.txt|google[a-z0-9]{8,40}\.html)$")
+
+
+def verify_dir() -> Path:
+    return config.DATA_DIR / "verify"
+
+
+@app.middleware("http")
+async def site_verification_files(request: Request, call_next):
+    """Serve site-verification files (TikTok "URL properties", Google) at the top of your public address."""
+    name = request.url.path.lstrip("/")
+    if request.method == "GET" and VERIFY_RE.match(name):
+        f = verify_dir() / name
+        if f.is_file():
+            return FileResponse(f, media_type="text/plain" if name.endswith(".txt") else "text/html")
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def no_stale_pages(request: Request, call_next):
     """Make browsers (and the Windows app's window) check for a newer copy of the app's pages every
@@ -936,6 +954,28 @@ def ai_test():
     except ai.AIError as e:
         raise ValueError(str(e)) from e
     return {"ok": True, "title": ms[0].title, "caption": ms[0].caption}
+
+
+class VerifyFile(BaseModel):
+    name: str
+    content: str = Field(..., max_length=2000)
+
+
+@app.get("/api/verify-files", dependencies=auth)
+def list_verify_files():
+    d = verify_dir()
+    return [{"name": f.name, "url": f"{settings.base_url()}/{f.name}"} for f in sorted(d.glob("*")) if f.is_file()] if d.exists() else []
+
+
+@app.post("/api/verify-files", dependencies=auth)
+def add_verify_file(body: VerifyFile):
+    name = body.name.strip().split("/")[-1].split("\\")[-1]
+    if not VERIFY_RE.match(name):
+        raise ValueError("That doesn't look like a TikTok (tiktok….txt) or Google (google….html) verification file")
+    verify_dir().mkdir(parents=True, exist_ok=True)
+    (verify_dir() / name).write_text(body.content)
+    db.log(f"Added the site verification file {name}.", kind="settings", actor="you")
+    return {"ok": True, "url": f"{settings.base_url()}/{name}"}
 
 
 @app.get("/api/schedule/hours", dependencies=auth)

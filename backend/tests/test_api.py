@@ -137,3 +137,15 @@ def test_desktop_version_matches_engine():
     from app.version import VERSION
     src = (Path(__file__).resolve().parents[2] / "desktop" / "clipper_desktop.py").read_text()
     assert re.search(r'^VERSION = "([^"]+)"', src, re.M).group(1) == VERSION
+
+
+def test_verification_files(client):
+    r = client.post("/api/verify-files", json={"name": "tiktokAbC123xyz.txt",
+                                               "content": "tiktok-developers-site-verification=AbC123xyz"})
+    assert r.status_code == 200 and r.json()["url"].endswith("/tiktokAbC123xyz.txt")
+    f = client.get("/tiktokAbC123xyz.txt")
+    assert f.status_code == 200 and f.text == "tiktok-developers-site-verification=AbC123xyz"
+    assert client.post("/api/verify-files", json={"name": "../evil.txt", "content": "x"}).status_code == 400
+    assert client.post("/api/verify-files", json={"name": "index.html", "content": "x"}).status_code == 400
+    assert client.get("/").status_code == 200  # normal pages still served
+    assert client.get("/api/verify-files").json()[0]["name"] == "tiktokAbC123xyz.txt"

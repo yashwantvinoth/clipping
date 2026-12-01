@@ -52,6 +52,28 @@ export async function render(root) {
     return h("li", { class: "account-row" }, h("div", { class: "row grow-row" }, ...kids), actions);
   }
 
+  function verifyBox(settings) {
+    const status = h("div", { class: "small muted" });
+    const refresh = async () => {
+      const files = await get("/api/verify-files");
+      status.replaceChildren(...(files.length ? files.map((f) => h("div", {}, "✓ Serving ", h("a", { class: "link", href: f.url, target: "_blank", rel: "noopener" }, f.name))) : ["No verification file yet."]));
+    };
+    const input = h("input", { type: "file", accept: ".txt,.html", hidden: true, onchange: async () => {
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        const r = await post("/api/verify-files", { name: file.name, content: (await file.text()).trim() });
+        toast("Uploaded. Now click Verify in TikTok."); refresh();
+      } catch (e) { toast(e.message); }
+      input.value = "";
+    } });
+    refresh();
+    return h("div", { class: "field" }, h("span", { class: "field-label" }, "Verify your address (TikTok “URL properties”)"),
+      h("p", { class: "hint" }, `In TikTok: URL properties → add a URL prefix → enter ${settings.public_url || "your https address"}/ → download the file. Upload it here, then click Verify in TikTok.`),
+      h("div", { class: "row" }, h("button", { type: "button", class: "ghost sm", onclick: () => input.click() }, "Upload verification file"), input),
+      status);
+  }
+
   async function start(p, info) {
     try {
       const { url } = await post(`/api/oauth/${p}/start`);
@@ -86,6 +108,7 @@ export async function render(root) {
     h("ol", { class: "steps" }, steps.map((s) => h("li", {}, s))),
     h("div", { class: "field" }, h("span", { class: "field-label" }, "Redirect URI"),
       h("div", { class: "row" }, h("code", { class: "code grow" }, info.redirect_uri), h("button", { type: "button", class: "ghost sm", onclick: () => copy(info.redirect_uri) }, "Copy"))),
+    p === "tiktok" ? verifyBox(settings) : null,
     info.needs_https ? h("p", { class: "small warn-text" }, `${PLATFORM[p].name} only accepts https addresses. Set up phone access in Settings first, so this becomes an https address.`) : null,
     inputs.map(([, el, label]) => field(label, el)),
     err,
