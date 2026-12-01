@@ -44,6 +44,14 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
         words, _lang = transcribe(wav, lambda f: step("transcribe", "Transcribing speech…", f))
         wav.unlink(missing_ok=True)
 
+    # Who to credit: the channel being watched, or the video's uploader.
+    credit_name = None
+    if opts_src := options.get("source_id"):
+        credit_name = db.scalar("SELECT name FROM sources WHERE id=?", (opts_src,))
+    credit_name = credit_name or info.get("channel") or info.get("uploader") or info.get("creator")
+    credit_url = info.get("webpage_url") or url
+    jobs.update(job_id, credit_name=credit_name, credit_url=credit_url)
+
     # 3. Pick moments
     step("find", "Finding the best moments…", persist=True)
     opts = options
@@ -81,11 +89,14 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
         title_card = opts.get("title_card")
         if title_card is None:
             title_card = settings.get("title_card")
+        credit = f"Credit: {credit_name}" if (credit_name and settings.get("credit_overlay")) else None
         ass = None
         if opts["captions"] and words:
-            ass = build_ass(words, start, end, config.CAPTION_FONT, style=style, title=m.title if title_card else None)
-        elif title_card:
-            ass = build_ass([], start, end, config.CAPTION_FONT, style=style, title=m.title)
+            ass = build_ass(words, start, end, config.CAPTION_FONT, style=style, title=m.title if title_card else None,
+                            credit=credit)
+        elif title_card or credit:
+            ass = build_ass([], start, end, config.CAPTION_FONT, style=style, title=m.title if title_card else None,
+                            credit=credit)
         name = f"clip{i + 1:02d}"
         render_clip(src, d, name, start, end, layout, meta["width"], meta["height"], ass, meta["has_audio"])
         clips.append({

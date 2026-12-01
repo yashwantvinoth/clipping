@@ -7,9 +7,18 @@ from . import db, jobs, notify, settings
 ACTIVE_POST = ("scheduled", "posting", "processing", "posted")
 
 
-def build_caption(title: str, hashtags: str | None) -> str:
+def credit_line(name: str | None, url: str | None) -> str:
+    if not name or not settings.get("credit_in_caption"):
+        return ""
+    line = (settings.get("credit_template") or "🎥 Credit: {creator}").replace("{creator}", name)
+    if url and settings.get("credit_link"):
+        line += f"\n{url}"
+    return line
+
+
+def build_caption(title: str, hashtags: str | None, credit: str = "") -> str:
     tags = (hashtags if hashtags is not None else settings.get("default_hashtags")) or ""
-    return f"{title}\n\n{tags}".strip()
+    return "\n\n".join(p for p in (title, credit, tags) if p).strip()
 
 
 def on_job_done(job_id: str) -> None:
@@ -21,25 +30,30 @@ def on_job_done(job_id: str) -> None:
     sopts = (source or {}).get("options") or {}
     account_ids = (source or {}).get("account_ids") or opts.get("account_ids") or []
     hashtags = sopts.get("hashtags")
+    credit = credit_line(job.get("credit_name"), job.get("credit_url"))
     now = time.time()
     new_ids = []
     for c in job["clips"]:
         new_ids.append(db.insert(
             "clips", job_id=job_id, source_id=opts.get("source_id"), video_title=job.get("title"),
             video_url=job.get("url"), idx=c["index"], file=c["video"], thumb=c["thumb"], title=c["title"],
-            caption=(f"{c['caption']}\n\n{hashtags}".strip() if hashtags else c["caption"]) if c.get("caption")
-            else build_caption(c["title"], hashtags), transcript=c.get("text"), duration=c["duration"],
+            caption=("\n\n".join(p for p in (c["caption"], credit, hashtags) if p)) if c.get("caption")
+            else build_caption(c["title"], hashtags, credit), transcript=c.get("text"),
+            credit_name=job.get("credit_name"), credit_url=job.get("credit_url"), duration=c["duration"],
             score=c.get("score"), start=c["start"], status="pending", account_ids=account_ids, created=now))
     if opts.get("video_id"):
         db.update("videos", opts["video_id"], status="done", updated=now)
     who = f" from {source['name']}" if source else ""
     db.log(f"{len(new_ids)} new clips{who} are ready for review: “{job.get('title')}”.", kind="clip",
            ref=f"job:{job_id}", platform=(source or {}).get("platform"))
-    if new_ids and not (source and source.get("auto_approve") and account_ids):
+    auto = bool(account_ids) and ((source and source.get("auto_approve")) or (not source and opts.get("auto_post")))
+    if new_ids and not auto:
         notify.notify("clips_ready", f"{len(new_ids)} new clip{'s' if len(new_ids) != 1 else ''} to review",
                       f"From “{job.get('title') or 'a video'}”{who}.", "#queue")
-    if source and source.get("auto_approve") and account_ids:
-        for cid in new_ids:
+    if auto:
+        # Best clips get the earliest (best) slots.
+        ranked = sorted(new_ids, key=lambda i: -(db.scalar("SELECT COALESCE(score,0) FROM clips WHERE id=?", (i,)) or 0))
+        for cid in ranked:
             approve(cid, account_ids)
 
 
@@ -57,8 +71,64 @@ def _local(ts: float) -> datetime:
     return datetime.fromtimestamp(ts)
 
 
+# Typical strong posting hours (local time) per platform, used until there are enough of your own stats.
+DEFAULT_HOURS = {
+    "tiktok": [7, 10, 13, 16, 19, 21],
+    "youtube": [11, 14, 17, 19, 21],
+    "instagram": [8, 11, 13, 17, 19, 21],
+}
+LEARN_AFTER_POSTS = 12
+
+
+def best_hours(account: dict) -> tuple[list[int], str]:
+    """Hours to post at for this account: learned from its own stats once there's enough data."""
+    defaults = DEFAULT_HOURS.get(account["platform"], [9, 12, 15, 18, 21])
+    rows = db.all("SELECT posted_at, views FROM posts WHERE account_id=? AND status='posted' AND posted_at<?",
+                  (account["id"], time.time() - 2 * 86400))  # give views 2 days to settle
+    if len(rows) < LEARN_AFTER_POSTS:
+        return sorted(defaults), "typical"
+    by_hour: dict[int, list[int]] = {}
+    for r in rows:
+        by_hour.setdefault(_local(r["posted_at"]).hour, []).append(r["views"] or 0)
+    ranked = sorted((h for h, v in by_hour.items() if len(v) >= 2), key=lambda h: -sum(by_hour[h]) / len(by_hour[h]))
+    want = max(int(settings.get(f"daily_cap_{account['platform']}") or 0), 4)
+    hours = ranked[:want]
+    for h in defaults:  # keep trying some new hours too, so the schedule keeps learning
+        if len(hours) >= want + 1:
+            break
+        if h not in hours:
+            hours.append(h)
+    return sorted(hours), "learned"
+
+
+def _smart_slot(account: dict, after: float, gap: int, cap: int) -> float | None:
+    hours, _ = best_hours(account)
+    jitter = (account["id"] * 7) % 20  # minutes past the hour, so accounts don't all post at :00
+    start = _local(after).replace(hour=0, minute=0, second=0, microsecond=0)
+    busy = [r["t"] for r in db.all(
+        f"SELECT COALESCE(posted_at, scheduled_at) AS t FROM posts WHERE account_id=? AND status IN "
+        f"({','.join('?' * len(ACTIVE_POST))}) AND COALESCE(posted_at, scheduled_at) > ?",
+        (account["id"], *ACTIVE_POST, after - 86400 * 2))]
+    for d in range(120):
+        day = start + timedelta(days=d)
+        day_end = (day + timedelta(days=1)).timestamp()
+        if cap and sum(1 for t in busy if day.timestamp() <= t < day_end) >= cap:
+            continue
+        for hr in hours:
+            cand = day.replace(hour=hr, minute=jitter).timestamp()
+            if cand < after or any(abs(t - cand) < max(gap, 1) for t in busy):
+                continue
+            return cand
+    return None
+
+
 def next_slot(account: dict, after: float | None = None) -> float:
     gap = max(int(settings.get("posting_gap_minutes")), 0) * 60
+    if settings.get("smart_schedule"):
+        cap = int(settings.get(f"daily_cap_{account['platform']}") or 0)
+        t = _smart_slot(account, max(after or time.time(), time.time()), gap, cap)
+        if t:
+            return t
     start_h = int(settings.get("posting_start_hour")) % 24
     end_h = int(settings.get("posting_end_hour")) % 25 or 24
     cap = int(settings.get(f"daily_cap_{account['platform']}") or 0)
@@ -105,6 +175,12 @@ def approve(clip_id: int, account_ids: list[int], title: str | None = None, capt
         if not acct:
             continue
         if db.scalar("SELECT 1 FROM posts WHERE clip_id=? AND account_id=? AND status!='failed'", (clip_id, aid)):
+            continue
+        if (actor == "system" and acct["platform"] == "tiktok" and settings.get("tiktok_min_60")
+                and (clip.get("duration") or 0) < 60):
+            db.log(f"Didn't auto-post “{clip['title']}” to {acct['name']} on TikTok: it's under 1 minute, and TikTok's "
+                   f"Creator Rewards only pays for longer videos. (Change this in Settings → Posting schedule.)",
+                   kind="post", platform="tiktok", ref=f"clip:{clip_id}")
             continue
         at = when if when else next_slot(acct)
         post_ids.append(db.insert("posts", clip_id=clip_id, account_id=aid, platform=acct["platform"],

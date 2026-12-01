@@ -71,9 +71,11 @@ CREATE TABLE IF NOT EXISTS earnings (
 # Columns added after the first release (added with ALTER TABLE if missing).
 MIGRATIONS = {
     "activity": {"actor": "TEXT", "platform": "TEXT", "detail": "TEXT"},
+    "sources": {"backfill": "TEXT", "permission": "TEXT"},
+    "clips": {"credit_name": "TEXT", "credit_url": "TEXT"},
 }
 
-JSON_COLS = {"data", "options", "account_ids"}
+JSON_COLS = {"data", "options", "account_ids", "backfill"}
 _local = threading.local()
 _write_lock = threading.RLock()
 

@@ -1,10 +1,12 @@
 import { del, get, post, withToken } from "../api.js";
-import { confirmBox, dur, h, seg, toast, toggle } from "../ui.js";
+import { badge, confirmBox, dur, h, seg, toast, toggle } from "../ui.js";
 
 const LENGTHS = [["15-30", "15–30s"], ["20-60", "20–60s"], ["45-90", "45–90s"]];
 
 export async function render(root, params) {
-  let len = "20-60", captions = true;
+  let len = "20-60", captions = true, autoPost = false;
+  const accounts = await get("/api/accounts");
+  const chosen = new Set();
   const url = h("input", { class: "input", type: "url", inputmode: "url", placeholder: "https://youtube.com/watch?v=…", required: true, value: params.get("url") || "" });
   const count = h("input", { type: "range", min: 1, max: 10, value: 5 });
   const countVal = h("b", {}, "5");
@@ -17,7 +19,8 @@ export async function render(root, params) {
     e.preventDefault(); err.hidden = true; go.disabled = true; go.textContent = "Starting…";
     const [mn, mx] = len.split("-").map(Number);
     try {
-      await post("/api/jobs", { url: url.value.trim(), clips: +count.value, min_seconds: mn, max_seconds: mx, captions });
+      await post("/api/jobs", { url: url.value.trim(), clips: +count.value, min_seconds: mn, max_seconds: mx, captions,
+        account_ids: [...chosen], auto_post: autoPost && chosen.size > 0 });
       url.value = ""; load();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
     go.disabled = false; go.textContent = "Make clips";
@@ -30,6 +33,13 @@ export async function render(root, params) {
   h("div", { class: "field" }, h("span", { class: "field-label" }, "Clip length"), seg(LENGTHS, len, (v) => (len = v))),
   h("label", { class: "field" }, h("span", { class: "field-label" }, "Number of clips ", countVal), count),
   toggle(true, (v) => (captions = v), "Animated captions"),
+  accounts.length ? h("div", { class: "field" }, h("span", { class: "field-label" }, "Post to (optional)"),
+    h("div", { class: "chips" }, accounts.map((a) => {
+      const chip = h("button", { type: "button", class: "chip", onclick: () => { chosen.has(a.id) ? chosen.delete(a.id) : chosen.add(a.id); chip.classList.toggle("on"); } },
+        h("span", {}, a.name), badge(a.platform));
+      return chip;
+    })),
+    toggle(false, (v) => (autoPost = v), "Auto-post on the smart schedule (skip review)")) : null,
   go, err);
 
   root.replaceChildren(form, jobsEl);

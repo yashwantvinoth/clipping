@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly. API calls and clips always go to the network.
-const CACHE = "zofax-v6";
+const CACHE = "zofax-v7";
 const SHELL = ["/", "/index.html", "/styles.css", "/js/app.js", "/js/ui.js", "/js/api.js", "/js/chart.js", "/manifest.webmanifest", "/icons/logo.png", "/icons/favicon-64.png", "/icons/icon-192.png", "/fonts/Orbitron.woff2", "/fonts/Rajdhani-500.woff2", "/fonts/Rajdhani-600.woff2", "/fonts/Rajdhani-700.woff2", "/fonts/JetBrainsMono.woff2"];
 
 self.addEventListener("install", (e) => {

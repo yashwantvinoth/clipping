@@ -47,7 +47,7 @@ def group_words(words: list[Word], max_words: int = 3, max_gap: float = 0.6, max
 
 def build_ass(words: list[Word], clip_start: float, clip_end: float, font: str,
               margin_v: int = 560, font_size: int = 86, style: str = "yellow", title: str | None = None,
-              title_seconds: float = 3.5) -> str:
+              title_seconds: float = 3.5, credit: str | None = None) -> str:
     st = STYLES.get(style) or STYLES["yellow"]
     hl, base = st["highlight"], st["text"]
     header = f"""[Script Info]
@@ -61,6 +61,7 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Cap,{font},{font_size},{base},{base},{st["outline"]},&H80000000&,-1,0,0,0,100,100,0,0,{st["border"]},{st["outline_w"]},{0 if st["border"] == 3 else 3},2,60,60,{margin_v},1
 Style: Title,{font},62,&H00FFFFFF&,&H00FFFFFF&,&H26000000&,&H00000000&,-1,0,0,0,100,100,0,0,3,18,0,8,90,90,230,1
+Style: Credit,{font},38,&H30FFFFFF&,&H30FFFFFF&,&H60000000&,&H00000000&,-1,0,0,0,100,100,0,0,1,3,0,2,60,60,150,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -70,7 +71,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     lines = []
     if title:
         t = title.replace("\\", "").replace("{", "(").replace("}", ")").strip()
-        lines.append(f"Dialogue: 1,{_ts(0)},{_ts(min(title_seconds, clip_end - clip_start))},Title,,0,0,0,,{{\\fad(150,350)}}{t}")
+        lines.append(f"Dialogue: 1,{_ts(0)},{_ts(min(title_seconds, clip_end - clip_start))},Title,,0,0,0,,{{\\fad(150,350)\\q0}}{t}")
+    if credit:
+        c = credit.replace("\\", "").replace("{", "(").replace("}", ")").strip()
+        lines.append(f"Dialogue: 2,{_ts(0)},{_ts(clip_end - clip_start)},Credit,,0,0,0,,{c}")
     pop_on = "\\fscx112\\fscy112" if st["pop"] else ""
     pop_off = "\\fscx100\\fscy100" if st["pop"] else ""
     for group in group_words(clip_words):

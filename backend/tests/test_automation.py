@@ -83,7 +83,7 @@ def make_clips(env, n=2):
 
 def test_approve_schedule_post_and_stats(env):
     c, s = env["client"], env["settings"]
-    s.set_many({"posting_start_hour": 0, "posting_end_hour": 24, "posting_gap_minutes": 60})
+    s.set_many({"posting_start_hour": 0, "posting_end_hour": 24, "posting_gap_minutes": 60, "smart_schedule": False})
     acct = link_account(env)
     clips = make_clips(env)
     assert len(clips) >= 1
@@ -154,7 +154,7 @@ def test_auth_error_marks_account(env):
 
 def test_daily_cap_and_window(env):
     s, db, q = env["settings"], env["db"], env["queue"]
-    s.set_many({"posting_start_hour": 9, "posting_end_hour": 21, "posting_gap_minutes": 0, "daily_cap_youtube": 2})
+    s.set_many({"posting_start_hour": 9, "posting_end_hour": 21, "posting_gap_minutes": 0, "daily_cap_youtube": 2, "smart_schedule": False})
     aid = db.insert("accounts", platform="youtube", remote_id="r", name="A", created=time.time())
     acct = db.one("SELECT * FROM accounts WHERE id=?", (aid,))
     base = datetime.now().replace(hour=23, minute=0, second=0, microsecond=0).timestamp()

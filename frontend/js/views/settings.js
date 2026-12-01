@@ -1,5 +1,5 @@
 import { auth, get, post, put } from "../api.js";
-import { copy, field, h, toast, toggle } from "../ui.js";
+import { badge, copy, field, h, toast, toggle } from "../ui.js";
 
 const GB = (b) => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
 
@@ -14,9 +14,11 @@ const MODELS = [["tiny", "Tiny: fastest, rough captions"], ["base", "Base: fast,
   ["medium", "Medium: slow, great"], ["large-v3", "Large: slowest, best (GPU recommended)"]];
 
 export async function render(root, params) {
-  const [s, notif, styles, store, dl] = await Promise.all([
+  const [s, notif, styles, store, dl, sched] = await Promise.all([
     get("/api/settings"), get("/api/notifications?limit=1"), get("/api/caption-styles"), get("/api/storage"), get("/api/downloader"),
+    get("/api/schedule/hours"),
   ]);
+  const hourLabel = (hr) => new Date(2000, 0, 1, hr).toLocaleTimeString([], { hour: "numeric" });
   const locked = new Set(s.env_locked || []);
   const changes = {};
   const set = (k) => (v) => { changes[k] = v; dirty(); };
@@ -49,7 +51,15 @@ export async function render(root, params) {
       s.public_url ? h("div", { class: "row" }, h("code", { class: "code grow" }, s.public_url), h("button", { class: "ghost sm", onclick: () => copy(s.public_url) }, "Copy")) : null),
 
     h("section", { class: "card stack" }, h("h2", {}, "Posting schedule"),
-      h("p", { class: "muted small" }, "Approved clips are spread out so your accounts don't look spammy."),
+      toggle(!!s.smart_schedule, set("smart_schedule"), "Smart schedule: post at the best times for views"),
+      h("p", { class: "hint" }, "Starts with the typical best hours for each platform, then learns your own best hours from your stats (after about 12 posts). The daily limits and gap below still apply."),
+      sched.accounts.length ? h("ul", { class: "list small" }, sched.accounts.map((a) => h("li", { class: "list-row" },
+        h("span", { class: "grow" }, badge(a.platform), " ", a.name),
+        h("span", { class: "mono" }, a.hours.map(hourLabel).join(" · ")),
+        h("span", { class: "tag" + (a.source === "learned" ? " tag-you" : "") }, a.source === "learned" ? "Learned" : "Typical")))) : null,
+      toggle(!!s.tiktok_min_60, set("tiktok_min_60"), "When auto-posting, only send clips of 1 minute or more to TikTok"),
+      h("p", { class: "hint" }, "TikTok's Creator Rewards only pays for videos over 1 minute. Shorter clips still go to YouTube and Instagram."),
+      h("p", { class: "muted small" }, "With smart schedule off, approved clips are spread out within these hours:"),
       h("div", { class: "grid-2" },
         field("Minutes between posts (per account)", num("posting_gap_minutes", { min: 0, max: 1440 })),
         field("Default hashtags", text("default_hashtags")),
@@ -126,6 +136,17 @@ export async function render(root, params) {
     }, h("span", { class: "cap-preview" }, "THIS IS ", h("span", { class: "cap-hl" }, "HUGE")), h("span", { class: "small" }, label)))),
     toggle(!!s.title_card, set("title_card"), "Show the clip's hook title at the top for the first few seconds"),
     h("p", { class: "hint" }, "Applies to new clips. Each channel can override this in its settings.")));
+
+  // ---- credit
+  const tmpl = h("input", { class: "input", value: s.credit_template || "", oninput: (e) => set("credit_template")(e.target.value) });
+  sections.splice(5, 0, h("section", { class: "card stack" }, h("h2", {}, "Credit & copyright"),
+    h("p", { class: "muted small" }, "Credit the original creator on every clip. It's good practice and many clipping campaigns require it, but it does "
+      + "not give you the right to repost someone's content. For real protection, clip creators who allow it (clipping campaigns or "
+      + "permission) and add your own value: captions, commentary, edits."),
+    toggle(!!s.credit_overlay, set("credit_overlay"), "Show “Credit: Creator” on the video"),
+    toggle(!!s.credit_in_caption, set("credit_in_caption"), "Add a credit line to the post description"),
+    toggle(!!s.credit_link, set("credit_link"), "Include a link to the original video"),
+    field("Credit line", tmpl, "{creator} is replaced with the channel's name.")));
 
   // ---- smart clips (AI)
   const aiKey = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: s.anthropic_api_key ? "•••••• (saved, type to replace)" : "sk-ant-…",

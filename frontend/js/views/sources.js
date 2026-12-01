@@ -2,6 +2,37 @@ import { del, get, patch, post } from "../api.js";
 import { ago, avatar, badge, closeModal, confirmBox, empty, field, h, modal, num, seg, toast, toggle } from "../ui.js";
 
 const LENGTHS = [["15-30", "15–30s"], ["20-60", "20–60s"], ["45-90", "45–90s"], ["61-120", "1–2 min"]];
+const PERMS = [["unknown", "Not sure / no permission"], ["campaign", "Clipping campaign (they pay or allow clippers)"],
+  ["permission", "I have the creator's permission"], ["own", "It's my own content"]];
+const PERM_SHORT = { campaign: "✓ Campaign", permission: "✓ Permission", own: "✓ Own content" };
+const RANGES = [["", "Only new uploads"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 3 months"],
+  ["180", "Last 6 months"], ["365", "Last year"], ["custom", "Since a date…"]];
+
+// "How far back" controls, used when adding a channel and from a channel's card.
+function backfillControls(isTwitch) {
+  const range = h("select", { class: "input" }, RANGES.map(([v, l]) => h("option", { value: v }, l)));
+  const date = h("input", { class: "input", type: "date" });
+  const sinceF = h("label", { class: "field", hidden: true }, h("span", { class: "field-label" }, "Since"), date);
+  const max = h("input", { class: "input", type: "number", min: 1, max: 300, value: 25 });
+  let streams = true;
+  const extra = h("div", { class: "stack", hidden: true },
+    h("div", { class: "grid-2" }, sinceF, field("At most this many videos", max)),
+    !isTwitch ? toggle(true, (v) => (streams = v), "Include past live streams") : null,
+    h("p", { class: "hint" }, "Newest first, one at a time. Long streams take a while to clip. Twitch only keeps past streams for 7–60 days."));
+  range.onchange = () => { sinceF.hidden = range.value !== "custom"; extra.hidden = !range.value; };
+  const el = h("div", { class: "stack" }, field("Also clip past videos", range), extra);
+  el.value = () => {
+    if (!range.value) return null;
+    const out = { max_videos: Number(max.value) || 25, include_streams: streams };
+    if (range.value === "custom") {
+      if (!date.value) throw new Error("Pick the date to go back to");
+      out.since = new Date(date.value + "T00:00").getTime() / 1000;
+    } else out.days = Number(range.value);
+    return out;
+  };
+  return el;
+}
+
 const STATUS = { processing: "Clipping now", done: "Clipped", skipped: "Skipped", error: "Failed", waiting_live: "Waiting for stream to end", new: "Queued" };
 
 export async function render(root) {
@@ -33,15 +64,50 @@ export async function render(root) {
         h("div", {}, h("span", { class: "muted" }, "Clips: "), `${o.clips || 3} per video · ${o.min_seconds || 20}–${o.max_seconds || 60}s${o.captions === false ? " · no captions" : ""}`),
         h("div", {}, h("span", { class: "muted" }, "Posts to: "), targets.length ? targets.map((a) => a.name).join(", ") : "nothing yet (review only)"),
         h("div", {}, h("span", { class: "muted" }, "Mode: "), s.auto_approve ? "Auto-post (no review)" : "Review before posting"),
-        o.campaign_rate ? h("div", {}, h("span", { class: "muted" }, "Campaign: "), `$${o.campaign_rate} per 1,000 views`) : null),
+        o.campaign_rate ? h("div", {}, h("span", { class: "muted" }, "Campaign: "), `$${o.campaign_rate} per 1,000 views`) : null,
+        h("div", {}, h("span", { class: "muted" }, "Rights: "), PERM_SHORT[s.permission] || h("span", { class: "warn-text" }, "⚠ No permission recorded"))),
+      backfillStatus(s),
       lv ? h("div", { class: "small last-video" }, h("span", { class: "muted" }, "Latest: "), `“${lv.title || "video"}”: ${STATUS[lv.status] || lv.status}`, lv.note && lv.status !== "done" ? h("span", { class: "muted" }, ` (${lv.note})`) : null) : null,
       s.last_error ? h("div", { class: "small error" }, s.last_error) : null,
       h("div", { class: "row" },
         h("button", { class: "ghost sm", onclick: async () => { await post(`/api/sources/${s.id}/check`); toast("Checking for new videos…"); setTimeout(draw, 4000); } }, "Check now"),
         h("button", { class: "ghost sm", onclick: () => editor(s) }, "Edit"),
         h("button", { class: "ghost sm", onclick: () => history_(s) }, "History"),
+        h("button", { class: "ghost sm", onclick: () => pastVideos(s) }, "Clip past videos"),
         h("button", { class: "ghost sm danger-text", onclick: async () => { if (await confirmBox(`Stop watching ${s.name}? Clips already made are kept.`, "Remove", true)) { await del(`/api/sources/${s.id}`); draw(); } } }, "Remove")));
   }
+  function backfillStatus(s) {
+    const b = s.backfill;
+    if (!b || !b.status) return null;
+    const running = b.status === "running" || b.status === "cancel";
+    if (!running && b.finished && Date.now() / 1000 - b.finished > 3 * 86400) return null;
+    return h("div", { class: "small last-video" },
+      h("span", { class: "muted" }, "Past videos: "),
+      running ? `finding videos since ${new Date(b.since * 1000).toLocaleDateString()}: ${b.queued} queued, ${b.checked} checked…`
+        : b.status === "error" ? h("span", { class: "error" }, b.message)
+          : b.message,
+      running ? h("button", { class: "link sm", style: { marginLeft: "8px" }, onclick: async () => {
+        await del(`/api/sources/${s.id}/backfill`); toast("Stopped"); draw();
+      } }, "Stop") : null);
+  }
+
+  function pastVideos(s) {
+    const ctl = backfillControls(s.platform === "twitch");
+    const err = h("p", { class: "error", hidden: true });
+    modal(h("form", { class: "stack", onsubmit: async (e) => {
+      e.preventDefault(); err.hidden = true;
+      try {
+        const v = ctl.value();
+        if (!v) throw new Error("Choose how far back to go");
+        await post(`/api/sources/${s.id}/backfill`, v);
+        closeModal(); toast("Finding past videos…"); setTimeout(draw, 2500);
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    } }, h("h2", {}, `Clip ${s.name}'s past videos`),
+    h("p", { class: "muted small" }, "Clips every video (and finished stream) from the period you pick. Clips follow this channel's settings: review or auto-post, accounts, length."),
+    ctl, err,
+    h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: closeModal }, "Cancel"), h("button", { class: "primary-sm", type: "submit" }, "Start"))));
+  }
+
   const stat = (v, l) => h("div", {}, h("b", {}, v), h("span", { class: "muted small" }, l));
 
   async function history_(s) {
@@ -66,6 +132,11 @@ export async function render(root) {
     const tags = h("input", { class: "input", value: o.hashtags ?? "", placeholder: "Leave empty to use your default hashtags" });
     const rate = h("input", { class: "input", type: "number", min: 0, step: "0.01", value: o.campaign_rate ?? "", placeholder: "e.g. 1.50 (leave empty if not paid)" });
     let captions = o.captions !== false, latest = false;
+    const perm = h("select", { class: "input" }, PERMS.map(([v, l]) => h("option", { value: v, selected: (s?.permission || "unknown") === v }, l)));
+    const permWarn = h("p", { class: "small warn-text", hidden: (s?.permission || "unknown") !== "unknown" },
+      "⚠ Reposting someone's videos without permission can get copyright claims, blocked monetization or a banned account. Credit helps but doesn't make it legal. Prefer creators who allow clipping.");
+    perm.onchange = () => (permWarn.hidden = perm.value !== "unknown");
+    const past = !s ? backfillControls(false) : null;
     const capStyle = h("select", { class: "input" }, [["", "Default (from Settings)"], ["yellow", "Bold yellow"], ["brand", "Neon orange"],
       ["green", "Green pop"], ["clean", "Clean white"], ["boxed", "Boxed"]].map(([v, l]) => h("option", { value: v, selected: (o.caption_style || "") === v }, l)));
     const titleCard = h("select", { class: "input" }, [["", "Default (from Settings)"], ["on", "On"], ["off", "Off"]]
@@ -79,8 +150,8 @@ export async function render(root) {
         campaign_rate: rate.value === "" ? null : Number(rate.value),
         caption_style: capStyle.value || null, title_card: titleCard.value === "" ? null : titleCard.value === "on" };
       try {
-        if (s) await patch(`/api/sources/${s.id}`, { options, account_ids: [...chosen], auto_approve: auto });
-        else await post("/api/sources", { url: url.value, options, account_ids: [...chosen], auto_approve: auto });
+        if (s) await patch(`/api/sources/${s.id}`, { options, account_ids: [...chosen], auto_approve: auto, permission: perm.value });
+        else await post("/api/sources", { url: url.value, options, account_ids: [...chosen], auto_approve: auto, permission: perm.value, backfill: past.value() });
         closeModal(); toast(s ? "Saved" : "Now watching"); draw();
       } catch (ex) { err.textContent = ex.message; err.hidden = false; }
       save.disabled = false; save.textContent = s ? "Save" : "Start watching";
@@ -101,10 +172,10 @@ export async function render(root) {
         avatar(a.avatar, a.name), h("span", {}, a.name), badge(a.platform));
         return chip;
       })) : h("p", { class: "muted small" }, "No accounts linked yet. Clips will wait in Review.")),
-    h("div", { class: "field" }, toggle(auto, (v) => (auto = v), "Post automatically, without review"),
-      h("span", { class: "hint" }, "Off (recommended): every clip waits in Review for your OK. On: clips are scheduled straight away.")),
-    !s && h("div", { class: "field" }, toggle(false, (v) => (latest = v), "Also clip their latest video now"),
-      h("span", { class: "hint" }, "Otherwise only videos uploaded from now on are clipped.")),
+    field("Do you have the rights to post this creator's clips?", perm), permWarn,
+    h("div", { class: "field" }, toggle(auto, (v) => (auto = v), "Auto-post clips on the smart schedule"),
+      h("span", { class: "hint" }, "On: clips post themselves at your best hours, best clips first, with no review. Off: every clip waits in Review for your OK.")),
+    past,
     err,
     h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: closeModal }, "Cancel"), save));
     modal(form);

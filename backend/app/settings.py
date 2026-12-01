@@ -33,6 +33,15 @@ DEFAULTS: dict = {
     "currency": "$",
     # Captions
     "title_card": True,
+    # Credit the original creator (on the video and in the post description)
+    "credit_overlay": True,
+    "credit_in_caption": True,
+    "credit_link": True,
+    "credit_template": "🎥 Credit: {creator}",
+    # Smart schedule: post at the best hours (learned from your stats, typical best times until then)
+    "smart_schedule": True,
+    # Auto-posting: only send clips of 1 minute or more to TikTok (Creator Rewards pays for those)
+    "tiktok_min_60": True,
     # Notifications: kinds that are switched OFF (see notify.KINDS)
     "notify_off": [],
     # Storage: delete clip videos this many days after they're no longer needed (0 = never)

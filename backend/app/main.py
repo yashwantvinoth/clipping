@@ -142,6 +142,7 @@ class JobRequest(BaseModel):
     max_seconds: float = Field(60, ge=10, le=180)
     captions: bool = True
     account_ids: list[int] = []
+    auto_post: bool = False
 
     @model_validator(mode="after")
     def _check(self):
@@ -343,14 +344,34 @@ class SourceOptions(BaseModel):
     title_card: bool | None = None     # None = use the default from Settings
 
 
+PERMISSIONS = {"unknown", "campaign", "permission", "own"}
+
+
+class Backfill(BaseModel):
+    days: int | None = Field(None, ge=1, le=3650)
+    since: float | None = None  # unix time; alternative to days
+    max_videos: int = Field(25, ge=1, le=300)
+    include_streams: bool = True
+
+    def since_ts(self) -> float:
+        if self.since:
+            return self.since
+        if self.days:
+            return time.time() - self.days * 86400
+        raise ValueError("Choose how far back to go")
+
+
 class SourceIn(BaseModel):
     url: str
     options: SourceOptions = SourceOptions()
     account_ids: list[int] = []
     auto_approve: bool = False
+    permission: str = "unknown"
+    backfill: Backfill | None = None
 
 
 class SourcePatch(BaseModel):
+    permission: str | None = None
     options: SourceOptions | None = None
     account_ids: list[int] | None = None
     auto_approve: bool | None = None
@@ -381,7 +402,8 @@ def add_source(body: SourceIn):
     if db.scalar("SELECT 1 FROM sources WHERE platform=? AND remote_id=?", (info["platform"], info["remote_id"])):
         raise ValueError(f"{info['name']} is already being watched")
     sid = db.insert("sources", **info, options=body.options.model_dump(), account_ids=body.account_ids,
-                    auto_approve=int(body.auto_approve), created=time.time())
+                    auto_approve=int(body.auto_approve), created=time.time(),
+                    permission=body.permission if body.permission in PERMISSIONS else "unknown")
     names = [a["name"] for a in db.all(f"SELECT name FROM accounts WHERE id IN ({','.join('?' * len(body.account_ids))})",
                                            body.account_ids)] if body.account_ids else []
     db.log(f"Added {info['name']} ({db.pname(info['platform'])}) as a channel. "
@@ -389,8 +411,50 @@ def add_source(body: SourceIn):
            f"posting to {', '.join(names) or 'nothing yet'}, {'auto-post' if body.auto_approve else 'review first'}.",
            kind="source", actor="you", platform=info["platform"], ref=f"source:{sid}", detail=body.model_dump())
     s = db.one("SELECT * FROM sources WHERE id=?", (sid,))
-    threading.Thread(target=_check_one, args=(sid,), daemon=True).start()
+    if body.backfill:
+        since = body.backfill.since_ts()
+        bf = body.backfill
+
+        def first_check_then_backfill():
+            _check_one(sid)
+            sources.backfill(sid, since, bf.max_videos, bf.include_streams)
+        threading.Thread(target=first_check_then_backfill, daemon=True).start()
+    else:
+        threading.Thread(target=_check_one, args=(sid,), daemon=True).start()
     return _source_out(s)
+
+
+@app.post("/api/sources/{sid}/backfill", dependencies=auth)
+def start_backfill(sid: int, body: Backfill):
+    s = db.one("SELECT * FROM sources WHERE id=?", (sid,))
+    if not s:
+        raise HTTPException(404, "Not found")
+    if isinstance(s.get("backfill"), dict) and s["backfill"].get("status") == "running":
+        raise ValueError("Already finding past videos for this channel")
+    since = body.since_ts()
+    threading.Thread(target=sources.backfill, args=(sid, since, body.max_videos, body.include_streams), daemon=True).start()
+    return {"ok": True}
+
+
+@app.delete("/api/sources/{sid}/backfill", dependencies=auth)
+def stop_backfill(sid: int):
+    s = db.one("SELECT * FROM sources WHERE id=?", (sid,))
+    if not s:
+        raise HTTPException(404, "Not found")
+    state = s.get("backfill") if isinstance(s.get("backfill"), dict) else {}
+    if state.get("status") == "running":
+        db.update("sources", sid, backfill={**state, "status": "cancel"})
+    # Also drop past videos that haven't started clipping yet.
+    n = 0
+    for v in db.all("SELECT * FROM videos WHERE source_id=? AND status='processing' AND note='Past video'", (sid,)):
+        job = jobs.get(v["job_id"]) if v["job_id"] else None
+        if job and job["status"] == "queued":
+            jobs.delete(v["job_id"])
+            db.update("videos", v["id"], status="seen", job_id=None, updated=time.time())
+            n += 1
+    db.log(f"Stopped clipping {s['name']}'s past videos{f' and removed {n} from the queue' if n else ''}.", kind="source",
+           actor="you", platform=s["platform"], ref=f"source:{sid}")
+    return {"ok": True, "removed": n}
 
 
 def _check_one(sid: int) -> None:
@@ -418,10 +482,14 @@ def edit_source(sid: int, body: SourcePatch):
         fields["auto_approve"] = int(body.auto_approve)
     if body.enabled is not None:
         fields["enabled"] = int(body.enabled)
+    if body.permission in PERMISSIONS:
+        fields["permission"] = body.permission
     db.update("sources", sid, **fields)
     changes = []
     if body.enabled is not None and bool(before["enabled"]) != body.enabled:
         changes.append("resumed watching" if body.enabled else "paused watching")
+    if body.permission in PERMISSIONS and (before.get("permission") or "unknown") != body.permission:
+        changes.append(f"permission set to “{body.permission}”")
     if body.auto_approve is not None and bool(before["auto_approve"]) != body.auto_approve:
         changes.append("turned auto-post " + ("on" if body.auto_approve else "off"))
     if body.account_ids is not None and sorted(before["account_ids"] or []) != sorted(body.account_ids):
@@ -868,6 +936,15 @@ def ai_test():
     except ai.AIError as e:
         raise ValueError(str(e)) from e
     return {"ok": True, "title": ms[0].title, "caption": ms[0].caption}
+
+
+@app.get("/api/schedule/hours", dependencies=auth)
+def schedule_hours():
+    out = []
+    for a in db.all("SELECT id, platform, name FROM accounts ORDER BY platform, name"):
+        hours, source = queue.best_hours(a)
+        out.append({"account_id": a["id"], "name": a["name"], "platform": a["platform"], "hours": hours, "source": source})
+    return {"smart": settings.get("smart_schedule"), "accounts": out}
 
 
 @app.get("/api/caption-styles", dependencies=auth)

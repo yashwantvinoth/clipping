@@ -193,6 +193,13 @@ def tips(accounts: list[dict]) -> list[dict]:
         if a.get("private_posts"):
             out.append({"level": "warn", "text": f"{a['private_posts']} posts on {a['name']} went up private, so they earn nothing and barely count toward monetization. "
                         "Get your developer app approved (see the setup guide) or make them public manually.", "href": "#accounts"})
+    risky = db.all("SELECT name FROM sources WHERE COALESCE(permission,'unknown')='unknown' AND enabled=1 "
+                   "AND json_array_length(COALESCE(account_ids,'[]')) > 0")
+    if risky:
+        names = ", ".join(r["name"] for r in risky[:3]) + ("…" if len(risky) > 3 else "")
+        out.append({"level": "warn", "text": f"You're posting clips of {names} without permission recorded. Copyright claims "
+                    "can block monetization or get accounts banned. Use creators who allow clipping (like clipping "
+                    "campaigns) and mark it on the channel.", "href": "#sources"})
     if not db.scalar("SELECT 1 FROM sources WHERE json_extract(options,'$.campaign_rate') > 0"):
         out.append({"level": "info", "text": "Clipping for a paid campaign? Edit the channel and enter its $ per 1,000 views to track campaign earnings.",
                     "href": "#sources"})
