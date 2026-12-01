@@ -4,6 +4,9 @@ Until TikTok audits your developer app, direct posts can only be private ("Only 
 Set an account's mode to "draft" to send clips to your TikTok inbox instead, then post
 them from the app with one tap.
 """
+import hashlib
+import secrets
+import string
 import time
 from pathlib import Path
 from urllib.parse import urlencode
@@ -19,11 +22,26 @@ def configured() -> bool:
     return bool(settings.get("tiktok_client_key") and settings.get("tiktok_client_secret"))
 
 
-def auth_url(state: str, redirect_uri: str) -> str:
-    return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode({
-        "client_key": settings.get("tiktok_client_key"), "scope": SCOPES, "response_type": "code",
-        "redirect_uri": redirect_uri, "state": state,
-    })
+PKCE = True  # TikTok requires PKCE for Web/Desktop apps
+
+
+def pkce_challenge(verifier: str) -> str:
+    """TikTok's PKCE challenge: SHA-256 of the verifier, hex-encoded (TikTok differs from base64url here)."""
+    return hashlib.sha256(verifier.encode()).hexdigest()
+
+
+def new_verifier() -> str:
+    # 64 chars from the unreserved set [A-Za-z0-9-._~]
+    alphabet = string.ascii_letters + string.digits + "-._~"
+    return "".join(secrets.choice(alphabet) for _ in range(64))
+
+
+def auth_url(state: str, redirect_uri: str, code_verifier: str | None = None) -> str:
+    params = {"client_key": settings.get("tiktok_client_key"), "scope": SCOPES, "response_type": "code",
+              "redirect_uri": redirect_uri, "state": state}
+    if code_verifier:
+        params.update(code_challenge=pkce_challenge(code_verifier), code_challenge_method="S256")
+    return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode(params)
 
 
 def _token(data: dict) -> dict:
@@ -44,8 +62,11 @@ def _tok_fields(t: dict) -> dict:
             "expires_at": time.time() + int(t.get("expires_in", 86400))}
 
 
-def exchange(code: str, redirect_uri: str) -> dict:
-    t = _token({"code": code, "grant_type": "authorization_code", "redirect_uri": redirect_uri})
+def exchange(code: str, redirect_uri: str, code_verifier: str | None = None) -> dict:
+    data = {"code": code, "grant_type": "authorization_code", "redirect_uri": redirect_uri}
+    if code_verifier:
+        data["code_verifier"] = code_verifier
+    t = _token(data)
     acct = _tok_fields(t)
     acct.update(profile(acct))
     acct["data"] = {"mode": "direct"}

@@ -8,6 +8,7 @@ import pytest
 
 from app.platforms import instagram, tiktok, youtube
 from app.platforms.base import PlatformError
+from tests.test_api import app_env  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -183,3 +184,38 @@ def test_instagram_flow(monkeypatch, video):
     assert done == {"status": "posted", "remote_id": "media5", "url": "https://instagram.com/reel/xyz"}
     st = instagram.stats(acct, [{"id": 2, "remote_id": "media5"}])
     assert st[2]["views"] == 500 and st[2]["likes"] == 20
+
+
+def test_tiktok_pkce(monkeypatch):
+    import hashlib
+    v = tiktok.new_verifier()
+    assert 43 <= len(v) <= 128 and all(c.isalnum() or c in "-._~" for c in v)
+    q = parse_qs(urlparse(tiktok.auth_url("st", "https://x/cb", code_verifier=v)).query)
+    assert q["code_challenge"] == [hashlib.sha256(v.encode()).hexdigest()] and q["code_challenge_method"] == ["S256"]
+    sent = {}
+
+    def handler(req):
+        url = str(req.url)
+        if "/oauth/token/" in url:
+            sent.update(parse_qs(req.content.decode()))
+            return httpx.Response(200, json={"access_token": "at", "refresh_token": "rt", "expires_in": 86400})
+        return httpx.Response(200, json={"data": {"user": {"open_id": "o1", "display_name": "me"}}, "error": {"code": "ok"}})
+
+    mock(monkeypatch, tiktok, handler)
+    tiktok.exchange("c", "https://x/cb", code_verifier=v)
+    assert sent["code_verifier"] == [v]
+
+
+def test_oauth_flow_passes_pkce_verifier(app_env, monkeypatch):
+    """main.py keeps the verifier with the sign-in state and sends it back on callback (TikTok only)."""
+    from app import main
+    c = app_env["client"]
+    app_env["settings"].set_many({"tiktok_client_key": "k", "tiktok_client_secret": "s"})
+    got = {}
+    monkeypatch.setattr(main.platform("tiktok"), "exchange", lambda code, ru, code_verifier=None: got.update(v=code_verifier) or {
+        "access_token": "a", "refresh_token": "r", "expires_at": 0, "remote_id": "o1", "name": "me", "data": {}})
+    url = c.post("/api/oauth/tiktok/start").json()["url"]
+    q = parse_qs(urlparse(url).query)
+    assert "code_challenge" in q
+    r = c.get("/api/oauth/tiktok/callback", params={"state": q["state"][0], "code": "x"})
+    assert r.status_code == 200 and got["v"] and len(got["v"]) == 64

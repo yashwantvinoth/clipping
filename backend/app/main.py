@@ -587,12 +587,15 @@ def oauth_start(name: str):
     if not mod.configured():
         raise ValueError(f"Add your {db.pname(name)} developer app keys in Settings first.")
     now = time.time()
-    for k, (_, ts) in list(_states.items()):
+    for k, (_, ts, *_rest) in list(_states.items()):
         if now - ts > 900:
             _states.pop(k, None)
     state = secrets.token_urlsafe(24)
-    _states[state] = (name, now)
+    verifier = mod.new_verifier() if getattr(mod, "PKCE", False) else None
+    _states[state] = (name, now, verifier)
     db.log(f"Started linking a {db.pname(name)} account.", kind="account", actor="you", platform=name)
+    if verifier:
+        return {"url": mod.auth_url(state, redirect_uri(name), code_verifier=verifier)}
     return {"url": mod.auth_url(state, redirect_uri(name))}
 
 
@@ -618,7 +621,9 @@ def oauth_callback(name: str, state: str = "", code: str = "", error: str = "", 
                level="warn", kind="account", actor="you", platform=name)
         return _page("Not linked", error_description or error or "Sign-in was cancelled.", False)
     try:
-        acct = platform(name).exchange(code, redirect_uri(name))
+        verifier = saved[2] if len(saved) > 2 else None
+        acct = (platform(name).exchange(code, redirect_uri(name), code_verifier=verifier) if verifier
+                else platform(name).exchange(code, redirect_uri(name)))
     except PlatformError as e:
         db.log(f"Couldn't link the {db.pname(name)} account: {e}", level="error", kind="account", actor="you", platform=name)
         return _page("Couldn't link account", str(e), False)
