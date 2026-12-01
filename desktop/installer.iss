@@ -3,7 +3,7 @@
 ; and is kept on uninstall.
 #define AppVersion GetEnv("CLIPPER_VERSION")
 #if AppVersion == ""
-  #define AppVersion "2.0.0"
+  #define AppVersion "0.0.0"
 #endif
 
 [Setup]
@@ -16,7 +16,9 @@ DefaultGroupName=ZofaxClipping
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist
-OutputBaseFilename=ZofaxClipping-Setup
+OutputBaseFilename=ZofaxClipping-Setup-{#AppVersion}
+AppVerName=ZofaxClipping {#AppVersion}
+VersionInfoVersion={#AppVersion}
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\ZofaxClipping.exe
 Compression=lzma2/max

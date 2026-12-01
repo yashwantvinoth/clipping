@@ -23,6 +23,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Read app version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path backend/app/version.py -Pattern 'VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "CLIPPER_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Building version $v"
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: Install dependencies
@@ -54,10 +60,10 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" desktop\installer.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: ZofaxClipping-Setup
-          path: dist/ZofaxClipping-Setup.exe
+          name: ZofaxClipping-Setup-v${{ env.CLIPPER_VERSION }}
+          path: dist/ZofaxClipping-Setup-*.exe
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ZofaxClipping-Setup.exe
+          files: dist/ZofaxClipping-Setup-*.exe

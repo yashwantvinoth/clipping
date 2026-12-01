@@ -17,7 +17,7 @@ import webbrowser
 from pathlib import Path
 
 APP = "ZofaxClipping"
-VERSION = "2.3.0"  # keep in sync with backend/app/version.py (a test checks this)
+VERSION = "2.3.1"  # keep in sync with backend/app/version.py (a test checks this)
 OLD_NAMES = ["Clipper"]  # earlier names of this app (their exe names and data folders)
 PORT = int(os.environ.get("CLIPPER_PORT", "8000"))
 HOST = os.environ.get("CLIPPER_HOST", "127.0.0.1")
@@ -177,6 +177,22 @@ class Api:
             webbrowser.open(url)
 
 
+def webview_storage() -> Path:
+    """The window's browser data. Wiped whenever the app version changes, so an update can never keep
+    showing pages cached from the previous version."""
+    import shutil
+    store = DATA / "webview"
+    marker = DATA / "webview.version"
+    try:
+        if marker.read_text().strip() != VERSION:
+            raise FileNotFoundError
+    except OSError:
+        shutil.rmtree(store, ignore_errors=True)
+        store.mkdir(parents=True, exist_ok=True)
+        marker.write_text(VERSION)
+    return store
+
+
 def run_desktop(minimized: bool):
     import pystray
     import webview
@@ -230,7 +246,7 @@ def run_desktop(minimized: bool):
         notify.desktop_hooks.append(lambda title, body: tray.notify(body, title))
     except Exception:  # noqa: BLE001
         pass
-    webview.start(private_mode=False, storage_path=str(DATA / "webview"))
+    webview.start(private_mode=False, storage_path=str(webview_storage()))
     try:
         tray.stop()
     except Exception:  # noqa: BLE001
