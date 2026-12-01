@@ -21,7 +21,7 @@ from .platforms import PLATFORMS
 from .platforms import get as platform
 from .platforms.base import PlatformError
 
-VERSION = "2.0.0"
+from .version import APP_NAME, VERSION  # noqa: E402
 URL_RE = re.compile(r"https?://\S+")
 
 
@@ -29,13 +29,27 @@ URL_RE = re.compile(r"https?://\S+")
 async def lifespan(_app):
     db.init()
     jobs.load_all()
+    if os.environ.get("CLIPPER_DESKTOP"):
+        # Lets a newer copy of the Windows app ask this one to close (see /api/shutdown).
+        (config.DATA_DIR / "instance.key").write_text(secrets.token_urlsafe(32))
     if not os.environ.get("CLIPPER_NO_SCHEDULER"):
         scheduler.start()
     yield
     scheduler.stop()
 
 
-app = FastAPI(title="ZofaxClipping", version=VERSION, lifespan=lifespan)
+app = FastAPI(title=APP_NAME, version=VERSION, lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_stale_pages(request: Request, call_next):
+    """Make browsers (and the Windows app's window) check for a newer copy of the app's pages every
+    time, so an update shows up straight away instead of an old cached version."""
+    response = await call_next(request)
+    path = request.url.path
+    if request.method == "GET" and not path.startswith(("/files/", "/api/")):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 _failed_logins: dict[str, float] = {}
@@ -75,7 +89,7 @@ def file_url(job_id: str | None, name: str | None) -> str | None:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "auth": bool(settings.get("access_token")), "version": VERSION,
+    return {"ok": True, "app": APP_NAME, "auth": bool(settings.get("access_token")), "version": VERSION,
             "desktop": bool(os.environ.get("CLIPPER_DESKTOP")),
             "setup_done": bool(db.scalar("SELECT value FROM settings WHERE key='setup_done'"))}
 
@@ -86,6 +100,18 @@ def _device(request: Request) -> str:
         if name in ua:
             return {"Macintosh": "Mac"}.get(name, name)
     return "a device"
+
+
+@app.post("/api/shutdown")
+def shutdown(request: Request, x_instance_key: str | None = Header(default=None)):
+    """Used only by a newer copy of the Windows app, which reads the key from this PC's data folder."""
+    key_file = config.DATA_DIR / "instance.key"
+    if not os.environ.get("CLIPPER_DESKTOP") or not key_file.exists() or not x_instance_key or \
+            not secrets.compare_digest(x_instance_key.encode(), key_file.read_text().strip().encode()):
+        raise HTTPException(403, "Not allowed")
+    db.log("Closed so a newer version of ZofaxClipping could start.", kind="general")
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"ok": True}
 
 
 @app.get("/api/auth", dependencies=auth)

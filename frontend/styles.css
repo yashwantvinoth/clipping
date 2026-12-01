@@ -554,3 +554,4 @@ a.banner { display: block; }
 .cap-clean .cap-hl { color: #fff; }
 .cap-boxed .cap-preview { background: rgba(0, 0, 0, .85); padding: 4px 8px; text-shadow: none; outline: 1px solid #333; }
 .cap-boxed .cap-hl { color: #ffe600; }
+.app-version { margin-top: auto; padding: 10px 12px 0; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }

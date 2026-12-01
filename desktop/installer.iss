@@ -39,10 +39,28 @@ Name: "{group}\Uninstall ZofaxClipping"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\ZofaxClipping"; Filename: "{app}\ZofaxClipping.exe"; Tasks: desktopicon
 
 [Registry]
+; Remove the startup entry left by the app's earlier name, so the old version can't start at login.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Clipper"; Flags: deletevalue dontcreatekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ZofaxClipping"; ValueData: """{app}\ZofaxClipping.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: startup
+
+[InstallDelete]
+; The app's earlier name
+Type: files; Name: "{app}\Clipper.exe"
 
 [Run]
 Filename: "{app}\ZofaxClipping.exe"; Description: "Open ZofaxClipping now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{cmd}"; Parameters: "/C taskkill /IM ZofaxClipping.exe /F"; Flags: runhidden; RunOnceId: "KillZofaxClipping"
+
+[Code]
+// Close any running copy (including the old "Clipper") before installing, so files can be replaced.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{cmd}'), '/C taskkill /F /IM Clipper.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{cmd}'), '/C taskkill /F /IM ZofaxClipping.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(800);
+  Result := '';
+end;

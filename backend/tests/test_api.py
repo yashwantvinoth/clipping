@@ -115,3 +115,25 @@ def test_overview_and_stats_empty(client):
     assert o["pending_clips"] == 0 and o["automation_enabled"] is True
     s = client.get("/api/stats?days=7").json()
     assert len(s["daily"]) >= 7 and s["period_views"] == 0
+
+
+def test_version_cache_and_shutdown_guard(app_env, monkeypatch):
+    c = app_env["client"]
+    from app.version import APP_NAME, VERSION
+    h = c.get("/api/health").json()
+    assert h["app"] == APP_NAME == "ZofaxClipping" and h["version"] == VERSION
+    assert c.get("/").headers["cache-control"] == "no-cache"
+    assert c.get("/js/app.js").headers["cache-control"] == "no-cache"
+    assert "no-cache" not in c.get("/api/health").headers.get("cache-control", "")
+    # Shutdown is refused without the per-PC key (and outside the desktop app).
+    assert c.post("/api/shutdown").status_code == 403
+    assert c.post("/api/shutdown", headers={"X-Instance-Key": "guess"}).status_code == 403
+
+
+def test_desktop_version_matches_engine():
+    import re
+    from pathlib import Path
+
+    from app.version import VERSION
+    src = (Path(__file__).resolve().parents[2] / "desktop" / "clipper_desktop.py").read_text()
+    assert re.search(r'^VERSION = "([^"]+)"', src, re.M).group(1) == VERSION

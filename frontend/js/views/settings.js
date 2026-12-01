@@ -177,6 +177,7 @@ export async function render(root, params) {
       h("p", { class: "muted small" }, "Closing the window keeps ZofaxClipping running in the system tray (near the clock). It also stops the PC from going to sleep while automation is on.")));
   }
   sections.push(h("section", { class: "card stack" }, h("h2", {}, "This device"),
+    h("p", { class: "muted small" }, `ZofaxClipping version ${window.ZOFAX_VERSION || "?"}`),
     h("button", { class: "ghost", onclick: () => { auth.clear(); location.reload(); } }, "Sign out on this device")));
 
   root.replaceChildren(...sections, bar);

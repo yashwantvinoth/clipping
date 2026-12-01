@@ -166,6 +166,8 @@ function handleShared() {
   try {
     const hl = await (await fetch("/api/health")).json();
     document.body.classList.toggle("is-desktop-app", !!hl.desktop);
+    $("#sidebar").append(h("div", { class: "app-version" }, `${hl.app || "ZofaxClipping"} v${hl.version}`));
+    window.ZOFAX_VERSION = hl.version;
     if (hl.auth && !auth.token) { askPassword(); return; }
   } catch {}
   route();
