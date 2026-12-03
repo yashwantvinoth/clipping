@@ -99,6 +99,22 @@ def profile(account: dict) -> dict:
             "avatar": u.get("avatar_url"), "followers": u.get("follower_count")}
 
 
+UNAUDITED_MSG = ("TikTok only lets apps it hasn't approved yet post to PRIVATE accounts. In the TikTok app, turn on "
+                 "Settings and privacy → Privacy → Private account (you can turn it off once TikTok approves your app), "
+                 "or switch this account to Drafts in ZofaxClipping. Then press Retry.")
+
+
+def _unaudited(r) -> bool:
+    """TikTok's 403 for apps that haven't passed review posting to a public account."""
+    if r.status_code != 403:
+        return False
+    try:
+        err = (r.json().get("error") or {})
+    except ValueError:
+        err = {}
+    return "unaudited" in str(err.get("code", "")) or "integration guidelines" in str(err.get("message", "")).lower()
+
+
 def upload(account: dict, video: Path, title: str, caption: str) -> dict:
     size = video.stat().st_size
     if size <= 64 * 1024 * 1024:
@@ -118,10 +134,22 @@ def upload(account: dict, video: Path, title: str, caption: str) -> dict:
             options = info.get("privacy_level_options") or ["SELF_ONLY"]
             privacy = "PUBLIC_TO_EVERYONE" if "PUBLIC_TO_EVERYONE" in options else options[0]
             text = caption if title.lower() in caption.lower() else f"{title}\n\n{caption}"
-            r = c.post(f"{API}/post/publish/video/init/", headers=_h(account), json={
-                "post_info": {"title": text.strip()[:2200], "privacy_level": privacy, "disable_comment": False,
-                              "disable_duet": False, "disable_stitch": False},
-                "source_info": source})
+
+            def init(level: str):
+                return c.post(f"{API}/post/publish/video/init/", headers=_h(account), json={
+                    "post_info": {"title": text.strip()[:2200], "privacy_level": level, "disable_comment": False,
+                                  "disable_duet": False, "disable_stitch": False},
+                    "source_info": source})
+
+            r = init(privacy)
+            if _unaudited(r) and privacy != "SELF_ONLY":
+                # Apps TikTok hasn't approved yet may only post as "Only me": try that.
+                privacy = "SELF_ONLY"
+                r = init(privacy)
+            if _unaudited(r):
+                raise PlatformError(UNAUDITED_MSG, retry=False)
+        if mode == "draft" and _unaudited(r):
+            raise PlatformError(UNAUDITED_MSG, retry=False)
         d = _api(expect(r, "Starting TikTok upload"), "Starting TikTok upload")
         url, publish_id = d["upload_url"], d["publish_id"]
         with open(video, "rb") as f:

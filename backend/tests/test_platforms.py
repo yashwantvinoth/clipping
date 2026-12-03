@@ -219,3 +219,29 @@ def test_oauth_flow_passes_pkce_verifier(app_env, monkeypatch):
     assert "code_challenge" in q
     r = c.get("/api/oauth/tiktok/callback", params={"state": q["state"][0], "code": "x"})
     assert r.status_code == 200 and got["v"] and len(got["v"]) == 64
+
+
+def test_tiktok_unaudited_falls_back_and_explains(monkeypatch, video):
+    levels = []
+    always_fail = {"on": False}
+
+    def handler(req):
+        url = str(req.url)
+        if "creator_info" in url:
+            return httpx.Response(200, json={"data": {"privacy_level_options": ["PUBLIC_TO_EVERYONE", "SELF_ONLY"]}, "error": {"code": "ok"}})
+        if "/video/init/" in url:
+            lvl = json.loads(req.content)["post_info"]["privacy_level"]
+            levels.append(lvl)
+            if lvl == "PUBLIC_TO_EVERYONE" or always_fail["on"]:
+                return httpx.Response(403, json={"error": {"code": "unaudited_client_can_only_post_to_private_accounts",
+                                                           "message": "Please review our integration guidelines at https://developers.tiktok.com/doc/content-sharing-guidelines/"}})
+            return httpx.Response(200, json={"data": {"publish_id": "p", "upload_url": "https://up/x"}, "error": {"code": "ok"}})
+        return httpx.Response(201)
+
+    mock(monkeypatch, tiktok, handler)
+    res = tiktok.upload({"access_token": "x", "data": {}}, video, "t", "c")
+    assert levels == ["PUBLIC_TO_EVERYONE", "SELF_ONLY"] and res["privacy"] == "SELF_ONLY"
+    always_fail["on"] = True
+    with pytest.raises(PlatformError) as e:
+        tiktok.upload({"access_token": "x", "data": {}}, video, "t", "c")
+    assert "PRIVATE accounts" in str(e.value) and e.value.retry is False
