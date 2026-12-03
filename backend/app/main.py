@@ -652,7 +652,10 @@ def _page(title: str, msg: str, ok: bool) -> HTMLResponse:
 <div style="max-width:420px;text-align:center"><div style="font-size:48px;color:{color}">{'✓' if ok else '!'}</div>
 <h2>{html.escape(title)}</h2><p style="color:#9a9aab">{html.escape(msg)}</p>
 <p><a href="/#accounts" style="color:#ff8a1f">Back to ZofaxClipping</a></p></div>
-<script>setTimeout(()=>{{try{{window.close()}}catch(e){{}}}},{1500 if ok else 60000})</script>""",
+<script>
+// Replace this page in the history so a refresh can't re-send the sign-in (which showed "Link expired").
+if ({'true' if ok else 'false'}) setTimeout(()=>{{try{{window.close()}}catch(e){{}} location.replace('/#accounts')}}, 1500);
+</script>""",
                         status_code=200 if ok else 400)
 
 

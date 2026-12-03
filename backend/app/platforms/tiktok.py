@@ -38,7 +38,8 @@ def new_verifier() -> str:
 
 def auth_url(state: str, redirect_uri: str, code_verifier: str | None = None) -> str:
     params = {"client_key": settings.get("tiktok_client_key"), "scope": SCOPES, "response_type": "code",
-              "redirect_uri": redirect_uri, "state": state}
+              "redirect_uri": redirect_uri, "state": state,
+              "disable_auto_auth": 1}  # always show TikTok's permission screen, even if approved before
     if code_verifier:
         params.update(code_challenge=pkce_challenge(code_verifier), code_challenge_method="S256")
     return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode(params)

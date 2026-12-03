@@ -43,6 +43,7 @@ def test_auth_urls():
     assert u.netloc == "accounts.google.com" and q["client_id"] == ["gid"] and q["access_type"] == ["offline"]
     assert "youtube.upload" in q["scope"][0]
     q = parse_qs(urlparse(tiktok.auth_url("st", "https://x/cb")).query)
+    assert q["disable_auto_auth"] == ["1"]
     assert q["client_key"] == ["tk"] and "video.publish" in q["scope"][0]
     q = parse_qs(urlparse(instagram.auth_url("st", "https://x/cb")).query)
     assert q["client_id"] == ["iid"] and "content_publish" in q["scope"][0]
