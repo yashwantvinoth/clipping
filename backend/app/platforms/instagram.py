@@ -108,8 +108,11 @@ def stats(account: dict, posts: list[dict]) -> dict:
                     if m.get("name") in vals:
                         vals[m["name"]] = int(v or 0)
             else:
-                d = expect(c.get(f"{GRAPH}/{p['remote_id']}", params={
-                    "fields": "like_count,comments_count", "access_token": tok}), "Reading Instagram stats")
+                r2 = c.get(f"{GRAPH}/{p['remote_id']}", params={"fields": "like_count,comments_count", "access_token": tok})
+                if r2.status_code in (400, 404) and "does not exist" in r2.text:
+                    out[p["id"]] = {"deleted": True}
+                    continue
+                d = expect(r2, "Reading Instagram stats")
                 vals.update(likes=d.get("like_count", 0), comments=d.get("comments_count", 0))
             out[p["id"]] = vals
     return out

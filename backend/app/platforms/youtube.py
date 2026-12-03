@@ -104,10 +104,15 @@ def stats(account: dict, posts: list[dict]) -> dict:
         for i in range(0, len(ids), 50):
             d = expect(c.get(f"{API}/videos", params={"part": "statistics", "id": ",".join(ids[i:i + 50])},
                              headers=_h(account)), "Reading YouTube stats")
+            found = set()
             for it in d.get("items", []):
                 s = it.get("statistics", {})
+                found.add(it["id"])
                 out[by_id[it["id"]]] = {"views": int(s.get("viewCount", 0)), "likes": int(s.get("likeCount", 0)),
                                         "comments": int(s.get("commentCount", 0)), "shares": 0}
+            for vid in ids[i:i + 50]:
+                if vid not in found:
+                    out[by_id[vid]] = {"deleted": True}
     return out
 
 

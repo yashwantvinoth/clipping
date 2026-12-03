@@ -155,6 +155,19 @@ def check_sources(force: bool = False) -> None:
             db.update("sources", s["id"], last_checked=time.time(), last_error=str(e)[:300])
 
 
+def mark_deleted(post_id: int, actor: str = "you") -> None:
+    """The post no longer exists on the platform: drop it from the Posted list and stats."""
+    p = db.one("SELECT p.*, a.name AS account_name, c.title FROM posts p JOIN accounts a ON a.id=p.account_id "
+               "JOIN clips c ON c.id=p.clip_id WHERE p.id=?", (post_id,))
+    if not p or p["status"] == "deleted":
+        return
+    db.update("posts", post_id, status="deleted")
+    how = "Marked" if actor == "you" else "Noticed"
+    db.log(f"{how} “{p['title']}” as deleted from {p['account_name']} on {db.pname(p['platform'])}"
+           f"{'' if actor == 'you' else ' (it no longer exists there)'}; it's removed from your lists and stats.",
+           kind="post", actor=actor, platform=p["platform"], ref=f"post:{post_id}")
+
+
 def refresh_tokens() -> None:
     for a in db.all("SELECT * FROM accounts WHERE status!='reauth'"):
         try:
@@ -182,7 +195,11 @@ def collect_stats(force: bool = False) -> None:
             except Exception as e:  # noqa: BLE001
                 db.log(f"Couldn't read stats for {a['name']}: {e}", level="warn", kind="stats", platform=a["platform"])
                 continue
-            for pid, s in res.items():
+            for pid, s in list(res.items()):
+                if s.get("deleted"):
+                    mark_deleted(pid, actor="system")
+                    res.pop(pid)
+                    continue
                 db.update("posts", pid, stats_at=now, **s)
                 db.insert("stats", post_id=pid, at=now, **s)
             if res:

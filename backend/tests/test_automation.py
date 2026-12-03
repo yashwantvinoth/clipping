@@ -217,3 +217,28 @@ def test_source_watch_flow(env, monkeypatch):
     assert len(c.get("/api/posts?status=upcoming").json()) == 1
     srcs = c.get("/api/sources").json()
     assert srcs[0]["clips_total"] == 1 and srcs[0]["last_video"]["status"] == "done"
+
+
+def test_deleted_posts(env, monkeypatch):
+    c, db = env["client"], env["db"]
+    acct = link_account(env)
+    clip = make_clips(env, 1)[0]
+    now = time.time()
+    keep = db.insert("posts", clip_id=clip["id"], account_id=acct["id"], platform="youtube", status="posted",
+                     posted_at=now, remote_id="v1", privacy="public")
+    gone = db.insert("posts", clip_id=clip["id"], account_id=acct["id"], platform="youtube", status="posted",
+                     posted_at=now, remote_id="v2", privacy="public")
+    manual = db.insert("posts", clip_id=clip["id"], account_id=acct["id"], platform="youtube", status="posted",
+                       posted_at=now, privacy="SELF_ONLY")
+    # platform reports v2 as deleted
+    monkeypatch.setattr(env["fake"], "stats", lambda a, ps: {keep: {"views": 5, "likes": 1, "comments": 0, "shares": 0},
+                                                             gone: {"deleted": True}})
+    env["scheduler"].collect_stats(force=True)
+    assert db.scalar("SELECT status FROM posts WHERE id=?", (gone,)) == "deleted"
+    assert db.scalar("SELECT views FROM posts WHERE id=?", (keep,)) == 5
+    # manual
+    assert c.post(f"/api/posts/{manual}/deleted").status_code == 200
+    ids = [p["id"] for p in c.get("/api/posts?status=posted").json()]
+    assert ids == [keep]
+    h = c.get("/api/history?kind=post").json()["items"]
+    assert any(m["message"].startswith("Noticed") for m in h) and any(m["message"].startswith("Marked") for m in h)

@@ -198,6 +198,10 @@ def stats(account: dict, posts: list[dict]) -> dict:
                 if pid:
                     out[pid] = {"views": v.get("view_count", 0), "likes": v.get("like_count", 0),
                                 "comments": v.get("comment_count", 0), "shares": v.get("share_count", 0)}
+    public = {p["id"] for p in posts if p.get("privacy") == "PUBLIC_TO_EVERYONE"}
+    for p in posts:
+        if p.get("remote_id") and p["id"] not in out and p["id"] in public:
+            out[p["id"]] = {"deleted": True}
     return out
 
 

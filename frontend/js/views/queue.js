@@ -106,7 +106,13 @@ export async function render(root, params) {
       if (status === "scheduled" && p.status === "scheduled") return [
         h("button", { class: "ghost sm", onclick: async () => { await post(`/api/posts/${p.id}/now`); toast("Posting now"); setTimeout(load, 1500); } }, "Post now"),
         h("button", { class: "ghost sm danger-text", onclick: async () => { if (await confirmBox("Remove this from the schedule? The clip goes back to Review.", "Remove", true)) { await del(`/api/posts/${p.id}`); row.remove(); refreshBadges(); } } }, "Remove")];
-      if (status === "posted" && p.url) return [h("a", { class: "button ghost sm", href: p.url, target: "_blank", rel: "noopener" }, "Open")];
+      if (status === "posted") return [
+        p.url ? h("a", { class: "button ghost sm", href: p.url, target: "_blank", rel: "noopener" }, "Open") : null,
+        h("button", { class: "ghost sm danger-text", title: "Use this if you deleted the video on the platform", onclick: async () => {
+          if (await confirmBox("Mark this as deleted? Use this if you deleted the video on the platform. It's removed from your Posted list and stats (the clip itself stays in ZofaxClipping).", "Mark as deleted", true)) {
+            await post(`/api/posts/${p.id}/deleted`); row.remove(); toast("Marked as deleted");
+          }
+        } }, "Mark as deleted")].filter(Boolean);
       if (status === "failed") return [
         h("button", { class: "ghost sm", onclick: async () => { await post(`/api/posts/${p.id}/retry`); toast("Will retry now"); row.remove(); } }, "Retry"),
         h("button", { class: "ghost sm danger-text", onclick: async () => { await del(`/api/posts/${p.id}`); row.remove(); } }, "Dismiss")];

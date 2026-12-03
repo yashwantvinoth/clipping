@@ -245,3 +245,16 @@ def test_tiktok_unaudited_falls_back_and_explains(monkeypatch, video):
     with pytest.raises(PlatformError) as e:
         tiktok.upload({"access_token": "x", "data": {}}, video, "t", "c")
     assert "PRIVATE accounts" in str(e.value) and e.value.retry is False
+
+
+def test_youtube_detects_deleted(monkeypatch):
+    mock(monkeypatch, youtube, lambda req: httpx.Response(200, json={"items": [{"id": "a", "statistics": {"viewCount": "3"}}]}))
+    out = youtube.stats({"access_token": "x"}, [{"id": 1, "remote_id": "a"}, {"id": 2, "remote_id": "b"}])
+    assert out[1]["views"] == 3 and out[2] == {"deleted": True}
+
+
+def test_tiktok_only_flags_missing_public_posts(monkeypatch):
+    mock(monkeypatch, tiktok, lambda req: httpx.Response(200, json={"data": {"videos": []}, "error": {"code": "ok"}}))
+    out = tiktok.stats({"access_token": "x"}, [{"id": 1, "remote_id": "a", "privacy": "PUBLIC_TO_EVERYONE"},
+                                                 {"id": 2, "remote_id": "b", "privacy": "SELF_ONLY"}])
+    assert out == {1: {"deleted": True}}

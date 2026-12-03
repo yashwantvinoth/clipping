@@ -315,6 +315,14 @@ def retry_post(post_id: int):
     return {"ok": True}
 
 
+@app.post("/api/posts/{post_id}/deleted", dependencies=auth)
+def post_deleted(post_id: int):
+    if not db.one("SELECT id FROM posts WHERE id=? AND status='posted'", (post_id,)):
+        raise HTTPException(404, "Not found")
+    scheduler.mark_deleted(post_id, actor="you")
+    return {"ok": True}
+
+
 @app.post("/api/posts/{post_id}/now", dependencies=auth)
 def post_now(post_id: int):
     db.update("posts", post_id, scheduled_at=time.time())
