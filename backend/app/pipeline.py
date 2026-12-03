@@ -1,4 +1,6 @@
 """The full clipping pipeline: link -> download -> transcribe -> pick moments -> render."""
+from pathlib import Path
+
 from . import ai, config, db, jobs, settings
 from .captions import build_ass
 from .download import download
@@ -26,9 +28,15 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
         a, b = STAGES[stage]
         jobs.update(job_id, persist=persist, status=stage, stage=label, progress=round(a + (b - a) * frac, 3))
 
-    # 1. Download
-    step("download", "Downloading video…", persist=True)
-    src, info = download(url, d, lambda f: step("download", "Downloading video…", f))
+    # 1. Download (or use a video file uploaded from this PC)
+    if options.get("local_file"):
+        src = Path(options["local_file"])
+        if not src.is_file():
+            raise RuntimeError("The uploaded video file is missing. Please upload it again.")
+        info = {"title": options.get("title") or src.stem}
+    else:
+        step("download", "Downloading video…", persist=True)
+        src, info = download(url, d, lambda f: step("download", "Downloading video…", f))
     meta = probe_video(src)
     jobs.update(job_id, title=info.get("title"), thumbnail=info.get("thumbnail"),
                 duration=meta["duration"], uploader=info.get("uploader"))

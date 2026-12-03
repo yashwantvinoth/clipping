@@ -193,6 +193,41 @@ def create_job(req: JobRequest):
     return public_job(job)
 
 
+VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".flv", ".wmv"}
+
+
+@app.post("/api/jobs/upload", dependencies=auth)
+async def upload_job(request: Request, filename: str, clips: int = Query(5, ge=1, le=15),
+                     min_seconds: float = Query(20, ge=5, le=170), max_seconds: float = Query(60, ge=10, le=180),
+                     captions: bool = True, auto_post: bool = False, account_ids: str = ""):
+    """Clip a video file sent from this PC or phone (the request body is the raw file)."""
+    name = Path(filename.replace("\\", "/")).name
+    ext = Path(name).suffix.lower()
+    if ext not in VIDEO_EXTS:
+        raise ValueError(f"That doesn't look like a video file ({', '.join(sorted(VIDEO_EXTS))}).")
+    up_dir = config.DATA_DIR / "uploads"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    dest = up_dir / f"{secrets.token_hex(8)}{ext}"
+    size = 0
+    with open(dest, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+            size += len(chunk)
+    if size < 1000:
+        dest.unlink(missing_ok=True)
+        raise ValueError("The uploaded file was empty.")
+    ids = [int(x) for x in account_ids.split(",") if x.strip().isdigit()]
+    title = Path(name).stem
+    job = jobs.create(f"upload:{name}", {
+        "clips": clips, "min_seconds": min_seconds, "max_seconds": max(max_seconds, min_seconds + 5),
+        "captions": captions, "account_ids": ids, "auto_post": bool(auto_post and ids),
+        "local_file": str(dest), "title": title})
+    jobs.update(job["id"], title=title)
+    db.log(f"Uploaded “{name}” ({size / 1e6:.0f} MB) and started clipping it ({clips} clips, "
+           f"{min_seconds:.0f}–{max_seconds:.0f}s).", kind="job", actor="you", ref=f"job:{job['id']}")
+    return public_job(jobs.get(job["id"]))
+
+
 @app.get("/api/jobs", dependencies=auth)
 def list_jobs(limit: int = 30):
     return [public_job(j) for j in jobs.list_jobs(limit)]

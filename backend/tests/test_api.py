@@ -149,3 +149,16 @@ def test_verification_files(client):
     assert client.post("/api/verify-files", json={"name": "index.html", "content": "x"}).status_code == 400
     assert client.get("/").status_code == 200  # normal pages still served
     assert client.get("/api/verify-files").json()[0]["name"] == "tiktokAbC123xyz.txt"
+
+
+def test_upload_video_file(client, wide_video):
+    data = wide_video.read_bytes()
+    r = client.post("/api/jobs/upload?filename=My%20Gameplay.mp4&clips=1&min_seconds=8&max_seconds=14", content=data)
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert job["title"] == "My Gameplay"
+    j = wait_done(client, job["id"])
+    assert j["status"] == "done", j["error"]
+    assert len(j["clips"]) == 1
+    assert client.post("/api/jobs/upload?filename=notes.txt", content=b"x" * 2000).status_code == 400
+    assert client.post("/api/jobs/upload?filename=a.mp4", content=b"").status_code == 400

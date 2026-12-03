@@ -1,4 +1,4 @@
-import { del, get, post, withToken } from "../api.js";
+import { auth, del, get, post, withToken } from "../api.js";
 import { badge, confirmBox, dur, h, seg, toast, toggle } from "../ui.js";
 
 const LENGTHS = [["15-30", "15–30s"], ["20-60", "20–60s"], ["45-90", "45–90s"]];
@@ -14,6 +14,27 @@ export async function render(root, params) {
   const err = h("p", { class: "error", hidden: true });
   const go = h("button", { class: "primary", type: "submit" }, "Make clips");
   const jobsEl = h("div", { class: "stack" });
+  const uploadStatus = h("div", { class: "small muted", hidden: true });
+  const uploadInput = h("input", { type: "file", accept: "video/*,.mkv,.mov,.mp4,.webm,.avi", hidden: true, onchange: () => {
+    const file = uploadInput.files[0];
+    if (!file) return;
+    const [mn, mx] = len.split("-").map(Number);
+    const q = new URLSearchParams({ filename: file.name, clips: count.value, min_seconds: mn, max_seconds: mx, captions,
+      auto_post: autoPost && chosen.size > 0, account_ids: [...chosen].join(",") });
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/jobs/upload?" + q);
+    if (auth.token) xhr.setRequestHeader("X-Access-Token", auth.token);
+    uploadStatus.hidden = false; uploadBtn.disabled = true;
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) uploadStatus.textContent = `Uploading ${file.name}: ${Math.round(e.loaded / e.total * 100)}%`; };
+    xhr.onload = () => {
+      uploadBtn.disabled = false; uploadInput.value = "";
+      if (xhr.status >= 200 && xhr.status < 300) { uploadStatus.textContent = `Uploaded ${file.name}. Clipping it now…`; load(); jobs = [{ status: "queued" }]; }
+      else { let m = "Upload failed"; try { m = JSON.parse(xhr.responseText).detail || m; } catch {} uploadStatus.textContent = m; toast(m); }
+    };
+    xhr.onerror = () => { uploadBtn.disabled = false; uploadStatus.textContent = "Upload failed. Check your connection."; };
+    xhr.send(file);
+  } });
+  const uploadBtn = h("button", { type: "button", class: "ghost", onclick: () => uploadInput.click() }, "Upload a video file");
 
   const form = h("form", { class: "card stack", autocomplete: "off", onsubmit: async (e) => {
     e.preventDefault(); err.hidden = true; go.disabled = true; go.textContent = "Starting…";
@@ -25,7 +46,7 @@ export async function render(root, params) {
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
     go.disabled = false; go.textContent = "Make clips";
   } },
-  h("p", { class: "muted" }, "Paste a YouTube link (most video sites work). Clips go to Review, where you can post them or just download them."),
+  h("p", { class: "muted" }, "Paste a YouTube link (most video sites work), or upload a video from this device. Clips go to Review, where you can post them or just download them."),
   h("div", { class: "row" }, url, h("button", { type: "button", class: "ghost", onclick: async () => {
     try { const t = await navigator.clipboard.readText(); const m = t.match(/https?:\/\/\S+/); url.value = m ? m[0] : t.trim(); }
     catch { url.focus(); toast("Long-press the box and tap Paste"); }
@@ -40,7 +61,10 @@ export async function render(root, params) {
       return chip;
     })),
     toggle(false, (v) => (autoPost = v), "Auto-post on the smart schedule (skip review)")) : null,
-  go, err);
+  go,
+  h("div", { class: "or-row" }, h("span", { class: "muted small" }, "or")),
+  uploadBtn, uploadInput, uploadStatus,
+  err);
 
   root.replaceChildren(form, jobsEl);
 
