@@ -48,6 +48,8 @@ DEFAULTS: dict = {
     "keep_days": 14,
     # Downloader
     "auto_update_downloader": True,
+    # Quick app updates (installed Windows app only)
+    "auto_update_app": True,
     # Optional AI clip picking (Anthropic API key)
     "anthropic_api_key": "",
     "ai_enabled": True,

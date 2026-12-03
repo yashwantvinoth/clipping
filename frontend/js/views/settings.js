@@ -14,9 +14,9 @@ const MODELS = [["tiny", "Tiny: fastest, rough captions"], ["base", "Base: fast,
   ["medium", "Medium: slow, great"], ["large-v3", "Large: slowest, best (GPU recommended)"]];
 
 export async function render(root, params) {
-  const [s, notif, styles, store, dl, sched] = await Promise.all([
+  const [s, notif, styles, store, dl, sched, upd] = await Promise.all([
     get("/api/settings"), get("/api/notifications?limit=1"), get("/api/caption-styles"), get("/api/storage"), get("/api/downloader"),
-    get("/api/schedule/hours"),
+    get("/api/schedule/hours"), get("/api/app-update"),
   ]);
   const hourLabel = (hr) => new Date(2000, 0, 1, hr).toLocaleTimeString([], { hour: "numeric" });
   const locked = new Set(s.env_locked || []);
@@ -180,6 +180,38 @@ export async function render(root, params) {
       toast(r.cleaned ? `Freed ${GB(r.freed_bytes)}` : "Nothing to clean up yet");
     } }, "Clean up now"),
     h("p", { class: "hint" }, "Data folder: " + store.data_dir)));
+
+  // ---- app updates
+  const updMsg = h("p", { class: "muted small" }, `You're on version ${upd.version}${upd.quick_update_code ? " (installed by quick update)" : ""}.`);
+  const updBtn = h("button", { class: "primary-sm", hidden: true, onclick: async () => {
+    updBtn.disabled = true; updBtn.textContent = "Updating…";
+    try {
+      const r = await post("/api/app-update/apply");
+      toast(r.message);
+      if (r.updated) setTimeout(() => location.reload(), 12000);
+      else updBtn.disabled = false;
+    } catch (e) { toast(e.message); updBtn.disabled = false; updBtn.textContent = "Update now"; }
+  } }, "Update now");
+  const installerLink = h("a", { class: "link small", href: upd.installer_url, target: "_blank", rel: "noopener", hidden: true }, "Download the full installer →");
+  sections.splice(sections.length, 0, h("section", { class: "card stack", id: "updates" }, h("h2", {}, "App updates"),
+    updMsg,
+    upd.can_self_update ? toggle(!!s.auto_update_app, set("auto_update_app"), "Install updates automatically (checks every 30 minutes, only when nothing is being clipped or posted)")
+      : h("p", { class: "hint" }, "Automatic updates work in the installed Windows app."),
+    h("div", { class: "row wrap" },
+      h("button", { class: "ghost", onclick: async (e) => {
+        e.target.disabled = true;
+        try {
+          const r = await post("/api/app-update/check");
+          const l = r.latest;
+          if (!l.available) { updMsg.textContent = `You're on the newest version (${r.version}).`; updBtn.hidden = true; installerLink.hidden = true; }
+          else if (l.needs_installer) { updMsg.textContent = `Version ${l.version} is available but needs the full installer (it adds new parts).`; installerLink.hidden = false; updBtn.hidden = true; }
+          else { updMsg.textContent = `Version ${l.version} is available: ${l.message}`; updBtn.hidden = !r.can_self_update; }
+        } catch (ex) { toast(ex.message); }
+        e.target.disabled = false;
+      } }, "Check for updates"),
+      updBtn),
+    installerLink,
+    h("p", { class: "hint" }, "Quick updates download just the app's code (a few MB) and restart it in seconds. If an update ever fails to start, the app goes back to the installed version automatically.")));
 
   // ---- downloader
   sections.push(h("section", { class: "card stack" }, h("h2", {}, "Video downloader"),

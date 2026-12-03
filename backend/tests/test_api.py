@@ -136,7 +136,7 @@ def test_desktop_version_matches_engine():
 
     from app.version import VERSION
     src = (Path(__file__).resolve().parents[2] / "desktop" / "clipper_desktop.py").read_text()
-    assert re.search(r'^VERSION = "([^"]+)"', src, re.M).group(1) == VERSION
+    assert re.search(r'^BUNDLED_VERSION = "([^"]+)"', src, re.M).group(1) == VERSION
 
 
 def test_verification_files(client):

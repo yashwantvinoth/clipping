@@ -29,6 +29,8 @@ URL_RE = re.compile(r"https?://\S+")
 async def lifespan(_app):
     db.init()
     jobs.load_all()
+    if os.environ.get("CLIPPER_JUST_UPDATED"):
+        db.log(f"ZofaxClipping updated to {VERSION}.", kind="general")
     if os.environ.get("CLIPPER_DESKTOP"):
         # Lets a newer copy of the Windows app ask this one to close (see /api/shutdown).
         (config.DATA_DIR / "instance.key").write_text(secrets.token_urlsafe(32))
@@ -981,6 +983,30 @@ def add_verify_file(body: VerifyFile):
     (verify_dir() / name).write_text(body.content)
     db.log(f"Added the site verification file {name}.", kind="settings", actor="you")
     return {"ok": True, "url": f"{settings.base_url()}/{name}"}
+
+
+@app.get("/api/app-update", dependencies=auth)
+def app_update_status():
+    from . import appupdate
+    return appupdate.status()
+
+
+@app.post("/api/app-update/check", dependencies=auth)
+def app_update_check():
+    from . import appupdate
+    try:
+        return {**appupdate.status(), "latest": appupdate.check()}
+    except RuntimeError as e:
+        raise ValueError(str(e)) from e
+
+
+@app.post("/api/app-update/apply", dependencies=auth)
+def app_update_apply():
+    from . import appupdate
+    try:
+        return appupdate.update(actor="you")
+    except RuntimeError as e:
+        raise ValueError(str(e)) from e
 
 
 @app.get("/api/schedule/hours", dependencies=auth)

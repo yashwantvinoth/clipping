@@ -12,6 +12,9 @@ datas = [
     (str(ROOT / "frontend"), "frontend"),
     (str(ROOT / "backend" / "app" / "fonts"), "app/fonts"),
     (str(Path(cv2.data.haarcascades)), "cv2/data"),
+    # Lets quick updates tell whether a new version needs new libraries (then a full installer is needed).
+    (str(ROOT / "backend" / "requirements.txt"), "requirements/backend"),
+    (str(ROOT / "desktop" / "requirements.txt"), "requirements/desktop"),
 ]
 datas += collect_data_files("faster_whisper")      # voice-activity model
 datas += collect_data_files("webview")

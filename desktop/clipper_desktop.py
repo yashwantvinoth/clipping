@@ -17,7 +17,7 @@ import webbrowser
 from pathlib import Path
 
 APP = "ZofaxClipping"
-VERSION = "2.3.4"  # keep in sync with backend/app/version.py (a test checks this)
+BUNDLED_VERSION = "2.4.0"  # the installer's version; keep in sync with backend/app/version.py (a test checks this)
 OLD_NAMES = ["Clipper"]  # earlier names of this app (their exe names and data folders)
 PORT = int(os.environ.get("CLIPPER_PORT", "8000"))
 HOST = os.environ.get("CLIPPER_HOST", "127.0.0.1")
@@ -52,6 +52,41 @@ if ffmpeg_dir.is_dir():
     os.environ["PATH"] = str(ffmpeg_dir) + os.pathsep + os.environ.get("PATH", "")
 if not FROZEN:
     sys.path.insert(0, str(BASE / "backend"))
+os.environ["CLIPPER_BUNDLE_DIR"] = str(BASE)
+if FROZEN:
+    os.environ["CLIPPER_FROZEN"] = "1"
+
+
+# ---- quick updates: newer app code downloaded into the data folder (see backend/app/appupdate.py) ----
+CODE_DIR = DATA / "code"
+
+
+def _ver(s: str) -> tuple:
+    return tuple(int(x) for x in s.split(".") if x.isdigit())
+
+
+def find_overlay() -> tuple[Path | None, str | None]:
+    """The downloaded app code to run, if it's valid and at least as new as the installed version."""
+    import re
+    try:
+        name = (CODE_DIR / "current.txt").read_text().strip()
+        d = CODE_DIR / name
+        if not name or not (d / "backend" / "app" / "main.py").is_file() or not (d / "frontend" / "index.html").is_file():
+            return None, None
+        m = re.search(r'VERSION = "([^"]+)"', (d / "backend" / "app" / "version.py").read_text())
+        if m and _ver(m.group(1)) >= _ver(BUNDLED_VERSION):
+            return d, m.group(1)
+    except OSError:
+        pass
+    return None, None
+
+
+OVERLAY, OVERLAY_VERSION = find_overlay()
+VERSION = OVERLAY_VERSION or BUNDLED_VERSION
+if OVERLAY:
+    sys.path.insert(0, str(OVERLAY / "backend"))
+    os.environ["FRONTEND_DIR"] = str(OVERLAY / "frontend")
+    os.environ["CLIPPER_CODE_DIR"] = str(OVERLAY)
 
 URL = f"http://127.0.0.1:{PORT}"
 
@@ -129,10 +164,34 @@ def migrate_old_data() -> None:
         return
 
 
+def _drop_overlay(reason: str) -> None:
+    """The downloaded code failed to start: forget it and use the installed version."""
+    global OVERLAY, VERSION
+    print(f"Quick-update code failed to start ({reason}); using the installed version.", flush=True)
+    try:
+        (CODE_DIR / "bad.txt").write_text(f"{OVERLAY.name}: {reason}\n")
+        (CODE_DIR / "current.txt").unlink()
+    except OSError:
+        pass
+    if str(OVERLAY / "backend") in sys.path:
+        sys.path.remove(str(OVERLAY / "backend"))
+    for name in [m for m in sys.modules if m == "app" or m.startswith("app.")]:
+        del sys.modules[name]
+    os.environ["FRONTEND_DIR"] = str(BASE / "frontend")
+    os.environ.pop("CLIPPER_CODE_DIR", None)
+    OVERLAY, VERSION = None, BUNDLED_VERSION
+
+
 def start_server():
     import uvicorn
 
-    from app.main import app
+    try:
+        from app.main import app
+    except Exception as e:  # noqa: BLE001
+        if not OVERLAY:
+            raise
+        _drop_overlay(repr(e))
+        from app.main import app
 
     config = uvicorn.Config(app, host=HOST, port=PORT, log_level="warning", log_config=None)
     server = uvicorn.Server(config)
@@ -184,12 +243,12 @@ def webview_storage() -> Path:
     store = DATA / "webview"
     marker = DATA / "webview.version"
     try:
-        if marker.read_text().strip() != VERSION:
+        if marker.read_text().strip() != BUNDLED_VERSION:
             raise FileNotFoundError
     except OSError:
         shutil.rmtree(store, ignore_errors=True)
         store.mkdir(parents=True, exist_ok=True)
-        marker.write_text(VERSION)
+        marker.write_text(BUNDLED_VERSION)
     return store
 
 
@@ -271,6 +330,8 @@ def main():
             ctypes.windll.user32.MessageBoxW(0, msg, APP, 0x10)
         return
 
+    if "--after-update" in args:
+        os.environ["CLIPPER_JUST_UPDATED"] = "1"
     migrate_old_data()
     server = start_server()
     stop = threading.Event()

@@ -12,7 +12,7 @@ STATS_EVERY = 3 * 3600
 PROFILE_EVERY = 6 * 3600
 MAX_ATTEMPTS = 3
 
-_last = {"stats": 0.0, "profiles": 0.0, "cleanup": 0.0, "updater": 0.0}
+_last = {"stats": 0.0, "profiles": 0.0, "cleanup": 0.0, "updater": 0.0, "app_update": 0.0}
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 _lock = threading.Lock()  # one automation pass at a time
@@ -221,6 +221,13 @@ def housekeeping() -> None:
         days = int(settings.get("keep_days") or 0)
         if days > 0:
             storage.cleanup(days)
+    if now - _last["app_update"] > 30 * 60:
+        _last["app_update"] = now
+        try:
+            from . import appupdate
+            appupdate.auto_tick()
+        except Exception as e:  # noqa: BLE001
+            print(f"app update check failed: {e}", flush=True)
     if settings.get("auto_update_downloader") and now - _last["updater"] > 24 * 3600:
         _last["updater"] = now
         try:
