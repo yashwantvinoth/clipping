@@ -25,6 +25,8 @@ DEFAULTS: dict = {
     "tiktok_client_secret": "",
     "instagram_app_id": "",
     "instagram_app_secret": "",
+    "facebook_app_id": "",       # Meta app's App ID / secret (App settings → Basic): renews EAA… Instagram tokens
+    "facebook_app_secret": "",
     "caption_style": "yellow",
     # Monetization estimates: what you expect to earn per 1,000 views once monetized.
     "rpm_youtube": 0.05,
@@ -55,7 +57,8 @@ DEFAULTS: dict = {
     "ai_enabled": True,
     "ai_model": "claude-opus-5-5",
 }
-SECRET_KEYS = {"access_token", "google_client_secret", "tiktok_client_secret", "instagram_app_secret", "anthropic_api_key"}
+SECRET_KEYS = {"access_token", "google_client_secret", "tiktok_client_secret", "instagram_app_secret", "anthropic_api_key",
+               "facebook_app_secret"}
 ENV = {"access_token": "ACCESS_TOKEN", "whisper_model": "WHISPER_MODEL", "public_url": "PUBLIC_URL",
        "max_video_minutes": "MAX_VIDEO_MINUTES"}
 

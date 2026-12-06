@@ -53,20 +53,28 @@ export async function render(root) {
   }
 
   function igTokenBox() {
-    const input = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: "IGAA…" });
+    const input = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: "EAA… or IGAA…" });
+    const igId = h("input", { class: "input", inputmode: "numeric", placeholder: "Instagram account ID (optional, e.g. 1784…)" });
+    const fbId = h("input", { class: "input", placeholder: "Meta App ID (optional)" });
+    const fbSecret = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: "Meta App secret (optional)" });
     const btn = h("button", { type: "button", class: "primary-sm", onclick: async () => {
       if (!input.value.trim()) return toast("Paste the token first");
       btn.disabled = true;
       try {
-        const r = await post("/api/accounts/instagram/token", { token: input.value.trim() });
+        if (fbId.value.trim() || fbSecret.value.trim()) {
+          await put("/api/settings", { facebook_app_id: fbId.value.trim(), ...(fbSecret.value.trim() ? { facebook_app_secret: fbSecret.value.trim() } : {}) });
+        }
+        const r = await post("/api/accounts/instagram/token", { token: input.value.trim(), ig_user_id: igId.value.trim() || null });
         toast(`Linked ${r.name}`); closeModal(); draw();
       } catch (e) { toast(e.message); }
       btn.disabled = false;
     } }, "Link with token");
     return h("div", { class: "field" }, h("span", { class: "field-label" }, "Quick link: paste an access token"),
       h("p", { class: "hint" }, "In Meta's dashboard: Instagram use case → API setup → 2. Generate access tokens → Generate token next to your account. "
-        + "Copy the token (starts with IGAA) and paste it here. No app ID, secret or sign-in setup needed; ZofaxClipping renews it automatically."),
-      h("div", { class: "row" }, input, btn));
+        + "Paste the token (starts with EAA or IGAA). For EAA tokens, also enter the Instagram account ID shown under your account, and "
+        + "(optional) your Meta app's App ID + App secret from App settings → Basic so the token lasts 60 days and renews itself."),
+      input, igId, h("div", { class: "grid-2" }, fbId, fbSecret),
+      h("div", { class: "row end" }, btn));
   }
 
   function verifyBox(settings) {

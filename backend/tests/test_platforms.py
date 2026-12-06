@@ -279,3 +279,80 @@ def test_link_instagram_with_token(app_env, monkeypatch):
         raise PlatformError("Invalid OAuth access token")
     monkeypatch.setattr(ig, "profile", bad)
     assert c.post("/api/accounts/instagram/token", json={"token": "IGAA" + "z" * 40}).status_code == 400
+
+
+EAA = "EAA" + "b" * 40
+
+
+def _fb_handler(seen, exchange_ok=False):
+    def handler(req: httpx.Request):
+        seen.append(str(req.url))
+        assert req.url.host in ("graph.facebook.com", "rupload.facebook.com"), req.url
+        p = req.url.path
+        if p.endswith("/oauth/access_token"):
+            if exchange_ok:
+                return httpx.Response(200, json={"access_token": "EAAlong" + "c" * 30, "expires_in": 5184000})
+            return httpx.Response(400, json={"error": {"message": "bad"}})
+        if p.endswith("/debug_token"):
+            return httpx.Response(200, json={"data": {"expires_at": int(time.time()) + 7200}})
+        if p.endswith("/me/accounts"):
+            return httpx.Response(200, json={"data": [{"id": "page1", "instagram_business_account": {"id": "17841"}}]})
+        if p.endswith("/17841"):
+            return httpx.Response(200, json={"id": "17841", "username": "zofax2op2btru", "followers_count": 5})
+        if p.endswith("/17841/media"):
+            return httpx.Response(200, json={"id": "cont1"})
+        if req.url.host == "rupload.facebook.com":
+            return httpx.Response(200, json={"success": True})
+        return httpx.Response(404, json={"error": {"message": f"unexpected {p}"}})
+    return handler
+
+
+def test_eaa_token_uses_facebook_graph(monkeypatch, video):
+    seen = []
+    mock(monkeypatch, instagram, _fb_handler(seen))
+    acct = instagram.link_with_token(EAA)
+    assert acct["data"] == {"graph": "facebook"} and acct["remote_id"] == "17841"
+    assert acct["handle"] == "zofax2op2btru" and acct["access_token"] == EAA
+    assert acct["expires_at"] > time.time() + 3600   # from debug_token
+    # an explicit account id skips discovery
+    seen.clear()
+    instagram.link_with_token(EAA, "17841")
+    assert not any("/me/accounts" in u for u in seen)
+    # uploads go to graph.facebook.com
+    seen.clear()
+    instagram.upload(acct, video, "t", "c")
+    assert any("graph.facebook.com/v23.0/17841/media" in u for u in seen)
+    assert instagram._base(acct).startswith("https://graph.facebook.com")
+    assert instagram._base({"data": {}}).startswith("https://graph.instagram.com")
+    # without the Meta app secret, refresh can't renew (the scheduler keeps the token until it expires)
+    with pytest.raises(PlatformError):
+        instagram.refresh(acct)
+
+
+def test_eaa_token_long_lived_exchange(monkeypatch):
+    from app import settings
+    vals = {"facebook_app_id": "fid", "facebook_app_secret": "fsec"}
+    monkeypatch.setattr(settings, "get", lambda k: vals.get(k, ""))
+    mock(monkeypatch, instagram, _fb_handler([], exchange_ok=True))
+    acct = instagram.link_with_token(EAA, "17841")
+    assert acct["access_token"].startswith("EAAlong") and acct["expires_at"] > time.time() + 50 * 86400
+    assert instagram.refresh(acct)["access_token"].startswith("EAAlong")
+
+
+def test_eaa_token_without_instagram_account(monkeypatch):
+    def handler(req):
+        if req.url.path.endswith("/me/accounts"):
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": {}})
+    mock(monkeypatch, instagram, handler)
+    with pytest.raises(PlatformError, match="Instagram account ID"):
+        instagram.link_with_token(EAA)
+
+
+def test_link_instagram_eaa_via_api(app_env, monkeypatch):
+    mock(monkeypatch, instagram, _fb_handler([]))
+    c = app_env["client"]
+    r = c.post("/api/accounts/instagram/token", json={"token": EAA, "ig_user_id": "17841"})
+    assert r.status_code == 200, r.text
+    accts = [a for a in c.get("/api/accounts").json() if a["platform"] == "instagram"]
+    assert len(accts) == 1 and accts[0]["followers"] == 5

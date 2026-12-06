@@ -707,27 +707,22 @@ def edit_account(aid: int, body: AccountPatch):
 
 class TokenIn(BaseModel):
     token: str = Field(..., min_length=20, max_length=2000)
+    ig_user_id: str | None = Field(None, max_length=40)
 
 
 @app.post("/api/accounts/instagram/token", dependencies=auth)
 def link_instagram_token(body: TokenIn):
     """Link Instagram with an access token generated in Meta's developer dashboard ("Generate token")."""
     from .platforms import instagram
-    token = body.token.strip()
-    acct = {"access_token": token, "refresh_token": None, "expires_at": time.time() + 60 * 86400}
     try:
-        acct.update(instagram.profile(acct))
+        acct = instagram.link_with_token(body.token, body.ig_user_id)
     except PlatformError as e:
         raise ValueError(f"Instagram didn't accept that token: {e}") from e
-    try:  # tokens from the dashboard last 60 days; renewing now also confirms the expiry date
-        acct.update(instagram.refresh(acct))
-    except PlatformError:
-        pass
     existing = db.one("SELECT * FROM accounts WHERE platform='instagram' AND remote_id=?", (acct["remote_id"],))
     if existing:
         db.update("accounts", existing["id"], status="ok", error=None, **acct)
     else:
-        db.insert("accounts", platform="instagram", data={}, status="ok", created=time.time(), **acct)
+        db.insert("accounts", platform="instagram", status="ok", created=time.time(), **acct)
     db.log(f"{'Re-linked' if existing else 'Linked'} Instagram account {acct.get('handle') or acct.get('name')} with an access token.",
            kind="account", actor="you", platform="instagram")
     return {"ok": True, "name": acct.get("handle") or acct.get("name")}
