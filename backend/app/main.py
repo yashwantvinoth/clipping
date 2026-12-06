@@ -148,7 +148,9 @@ def overview():
     o["scheduler"] = scheduler.status
     o["activity"] = db.all("SELECT * FROM activity ORDER BY id DESC LIMIT 8")
     o["upcoming"] = _posts("p.status IN ('scheduled','posting','processing')", (), "p.scheduled_at ASC", 5)
-    o["working"] = [public_job(j) for j in jobs.list_jobs() if j["status"] not in ("done", "error")]
+    o["working"] = sorted((public_job(j) for j in jobs.list_jobs() if j["status"] not in ("done", "error")),
+                          key=lambda j: (j["status"] in ("queued", "paused"), j["created"]))
+    o["clipping_paused"] = jobs.all_paused()
     o["unread_notifications"] = db.scalar("SELECT COUNT(*) FROM notifications WHERE read=0")
     return o
 
@@ -182,6 +184,14 @@ def public_job(job: dict) -> dict:
     src = (job.get("options") or {}).get("source_id")
     if src:
         out["source_name"] = db.scalar("SELECT name FROM sources WHERE id=?", (src,))
+    now = time.time()
+    out["now"] = now
+    if job["status"] == "queued":
+        out["queue_position"] = jobs.queue_position(job["id"])
+    # Time left: based on how fast progress has moved since this run started (pauses don't count).
+    rs, p0, p = job.get("run_started"), job.get("run_progress") or 0.0, job.get("progress") or 0.0
+    if rs and job["status"] in ("download", "transcribe", "find", "render") and p - p0 > 0.02 and now - rs > 5:
+        out["eta_seconds"] = round((now - rs) / (p - p0) * (1 - p))
     return out
 
 
@@ -239,6 +249,32 @@ def get_job(job_id: str):
     if not job:
         raise HTTPException(404, "Not found")
     return public_job(job)
+
+
+@app.post("/api/jobs/{job_id}/pause", dependencies=auth)
+def pause_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job or not jobs.pause(job_id):
+        raise HTTPException(404, "That video isn't being clipped")
+    db.log(f"Paused clipping “{job.get('title') or job.get('url')}”.", kind="job", actor="you", ref=f"job:{job_id}")
+    return public_job(jobs.get(job_id))
+
+
+@app.post("/api/jobs/{job_id}/resume", dependencies=auth)
+def resume_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job or not jobs.resume(job_id):
+        raise HTTPException(404, "That video isn't being clipped")
+    db.log(f"Resumed clipping “{job.get('title') or job.get('url')}”.", kind="job", actor="you", ref=f"job:{job_id}")
+    return public_job(jobs.get(job_id))
+
+
+@app.post("/api/clipping/pause", dependencies=auth)
+def pause_all_clipping(paused: bool = Body(..., embed=True)):
+    jobs.set_all_paused(paused)
+    db.log("Paused all clipping. Videos continue from where they stopped when you resume." if paused else
+           "Resumed clipping.", kind="job", actor="you")
+    return {"paused": paused}
 
 
 @app.delete("/api/jobs/{job_id}", dependencies=auth)

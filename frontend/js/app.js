@@ -103,6 +103,16 @@ export function refreshBadges() {
     bb.hidden = !o.unread_notifications;
     bb.textContent = o.unread_notifications > 99 ? "99+" : o.unread_notifications;
     setBadge("accounts", o.accounts_need_attention);
+    const cp = $("#clip-pill");
+    const w = o.working || [];
+    const running = w.find((j) => !["queued", "paused"].includes(j.status));
+    cp.hidden = !w.length && !o.clipping_paused;
+    cp.className = "pill clip-pill" + (o.clipping_paused ? " paused" : "");
+    const more = (t) => h("span", { class: "desktop-only" }, t);
+    cp.replaceChildren(...(o.clipping_paused ? ["❚❚ ", more("Clipping "), "paused"]
+      : running ? [`✂ ${Math.round(running.progress * 100)}%`, w.length > 1 ? more(` · ${w.length - 1} more`) : ""]
+      : [`✂ ${w.length}`, more(" waiting")]));
+    cp.title = "See clipping progress";
     const pill = $("#auto-pill");
     pill.hidden = false;
     pill.className = "pill " + (o.automation_enabled ? "pill-on" : "pill-off");
@@ -172,7 +182,7 @@ function handleShared() {
   } catch {}
   route();
   refreshBadges();
-  setInterval(refreshBadges, 20000);
+  setInterval(refreshBadges, 10000);
   $("#bell").addEventListener("click", openNotifications);
   // Opened from a notification tap: go to its page.
   navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data && e.data.url) location.hash = e.data.url.replace(/^\/?#?/, "#"); });

@@ -22,11 +22,17 @@ def probe(url: str) -> dict:
 def download(url: str, out_dir: Path, progress: Callable[[float], None]) -> tuple[Path, dict]:
     h = config.DOWNLOAD_MAX_HEIGHT
 
+    stopped: list[BaseException] = []  # a pause/cancel raised by the progress callback
+
     def hook(d):
         if d.get("status") == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate")
             if total:
-                progress(min(d.get("downloaded_bytes", 0) / total, 1.0))
+                try:
+                    progress(min(d.get("downloaded_bytes", 0) / total, 1.0))
+                except BaseException as e:
+                    stopped.append(e)
+                    raise
 
     opts = {
         "format": (
@@ -63,6 +69,8 @@ def download(url: str, out_dir: Path, progress: Callable[[float], None]) -> tupl
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
     except Exception as e:  # noqa: BLE001
+        if stopped:
+            raise stopped[0] from None
         raise DownloadError(f"Download failed: {e}") from e
 
     files = sorted(p for p in out_dir.glob("source.*") if p.suffix not in (".part", ".ytdl"))

@@ -1,4 +1,5 @@
 import { auth, del, get, post, withToken } from "../api.js";
+import { isActive, jobProgress, pauseAllButton } from "../progress.js";
 import { badge, confirmBox, dur, h, seg, toast, toggle } from "../ui.js";
 
 const LENGTHS = [["15-30", "15–30s"], ["20-60", "20–60s"], ["45-90", "45–90s"]];
@@ -69,13 +70,21 @@ export async function render(root, params) {
   root.replaceChildren(form, jobsEl);
 
   async function load() {
-    const jobs = (await get("/api/jobs?limit=20")).filter((j) => !(j.options || {}).source_id);
-    jobsEl.replaceChildren(...jobs.map(jobCard));
+    const [all, o] = await Promise.all([get("/api/jobs?limit=20"), get("/api/overview")]);
+    const jobs = all.filter((j) => !(j.options || {}).source_id);
+    const head = jobs.some(isActive) || o.clipping_paused
+      ? h("div", { class: "card-head" }, h("h2", {}, o.clipping_paused ? "Clipping is paused" : "Your videos"), pauseAllButton(o.clipping_paused, load))
+      : null;
+    jobsEl.replaceChildren(...[head, ...jobs.map(jobCard)].filter(Boolean));
     return jobs;
   }
 
   function jobCard(j) {
-    const active = j.status !== "done" && j.status !== "error";
+    const active = isActive(j);
+    if (active) {
+      return h("article", { class: "card" }, jobProgress(j, { onChange: load }),
+        j.clips.length ? h("div", { class: "mini-clips" }, j.clips.map((c) => clipTile(j, c))) : null);
+    }
     return h("article", { class: "card" },
       h("div", { class: "row" }, j.thumbnail ? h("img", { class: "thumb-wide", src: j.thumbnail, alt: "", referrerpolicy: "no-referrer" }) : null,
         h("div", { class: "grow" }, h("b", { class: "ellipsis" }, j.title || j.url),
@@ -114,8 +123,8 @@ export async function render(root, params) {
 
   let jobs = await load();
   const t = setInterval(async () => {
-    if (jobs.some((j) => j.status !== "done" && j.status !== "error")) jobs = await load().catch(() => jobs);
-  }, 2500);
+    if (jobs.some(isActive)) jobs = await load().catch(() => jobs);
+  }, 2000);
   const kick = () => { jobs = [{ status: "queued" }]; };
   form.addEventListener("submit", kick);
   return () => clearInterval(t);

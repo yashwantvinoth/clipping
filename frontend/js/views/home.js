@@ -1,5 +1,6 @@
 import { get, post, withToken } from "../api.js";
 import { refreshBadges } from "../app.js";
+import { clippingSummary, jobProgress, pauseAllButton } from "../progress.js";
 import { ago, badge, h, num, toast, when } from "../ui.js";
 
 export async function render(root) {
@@ -26,6 +27,19 @@ export async function render(root) {
     if (o.accounts_need_attention) {
       kids.push(h("a", { class: "banner danger", href: "#accounts" }, h("div", {}, h("b", {}, `${o.accounts_need_attention} account${o.accounts_need_attention > 1 ? "s need" : " needs"} re-linking. `), "Posts to it will fail until you do."), h("span", {}, "Fix →")));
     }
+    if (o.working.length || o.clipping_paused) {
+      const redraw = () => draw().catch(() => {});
+      const shown = o.working.slice(0, 6);
+      kids.push(h("section", { class: "card", id: "clipping-now" },
+        h("div", { class: "card-head" },
+          h("div", {}, h("h2", {}, "Clipping now"), h("div", { class: "muted small" }, o.clipping_paused ? "All clipping is paused" : clippingSummary(o.working))),
+          pauseAllButton(o.clipping_paused, redraw)),
+        o.clipping_paused ? h("p", { class: "muted small" }, "Videos stop at the next safe point and keep what's done (download, transcript, finished clips). "
+          + "Resume to continue from there. Channels are still checked; new videos wait in line.") : null,
+        shown.length ? h("div", {}, shown.map((j) => jobProgress(j, { onChange: redraw, compact: true }))) : h("p", { class: "muted" }, "Nothing waiting."),
+        o.working.length > shown.length ? h("p", { class: "muted small" }, `+ ${o.working.length - shown.length} more waiting`) : null));
+    }
+
     if (left) {
       kids.push(h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", {}, "Get set up"), h("span", { class: "muted" }, `${steps.length - left} of ${steps.length} done`)),
@@ -54,14 +68,6 @@ export async function render(root) {
           h("div", { class: "progress" }, h("div", { class: "progress-fill", style: { width: `${Math.max(2, p.progress * 100)}%` } }))))));
     }
 
-    if (o.working.length) {
-      kids.push(h("section", { class: "card" }, h("h2", {}, "Clipping now"),
-        o.working.map((j) => h("div", { class: "work" },
-          h("div", { class: "work-top" }, h("b", { class: "ellipsis" }, j.title || j.url), h("span", { class: "muted" }, `${Math.round(j.progress * 100)}%`)),
-          h("div", { class: "muted small" }, (j.source_name ? j.source_name + " · " : "") + j.stage),
-          h("div", { class: "progress" }, h("div", { class: "progress-fill", style: { width: `${Math.max(3, j.progress * 100)}%` } }))))));
-    }
-
     kids.push(h("div", { class: "two-col" },
       h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", {}, "Up next"), h("a", { href: "#queue?tab=scheduled", class: "link" }, "All")),
@@ -84,7 +90,13 @@ export async function render(root) {
     return h("a", { class: `tile ${cls}`, href }, h("span", { class: "tile-value" }, value), h("span", { class: "tile-label" }, label));
   }
   await draw();
-  timer = setInterval(() => draw().catch(() => {}), 8000);
+  // Refresh faster while something is being clipped.
+  let ticks = 0;
+  timer = setInterval(() => {
+    ticks++;
+    const busy = !!document.getElementById("clipping-now");
+    if (busy || ticks % 3 === 0) draw().catch(() => {});
+  }, 3000);
   return () => clearInterval(timer);
 }
 

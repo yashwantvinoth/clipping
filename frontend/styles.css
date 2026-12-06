@@ -557,3 +557,42 @@ a.banner { display: block; }
 .app-version { margin-top: auto; padding: 10px 12px 0; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 
 .or-row { text-align: center; margin: -4px 0; }
+
+/* ---------- clipping progress ---------- */
+.job-progress { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: color-mix(in srgb, var(--card-2) 60%, transparent); }
+.job-progress + .job-progress { margin-top: 10px; }
+.job-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.job-top .grow { min-width: 0; }
+.job-pct { font-family: var(--font-mono); font-weight: 700; font-size: 18px; color: var(--accent); }
+.job-bar { height: 8px; }
+.is-running .job-bar .progress-fill {
+  background-image: repeating-linear-gradient(-45deg, rgba(255,255,255,.18) 0 8px, transparent 8px 16px), var(--grad);
+  background-size: 22px 22px, 100% 100%; animation: job-stripes 1s linear infinite; }
+@keyframes job-stripes { to { background-position: 22px 0, 0 0; } }
+.is-paused .job-bar .progress-fill, .is-queued .job-bar .progress-fill { background: #3a4558; box-shadow: none; }
+.is-paused .job-pct { color: var(--warn); }
+.is-queued .job-pct { color: var(--muted, #8a94a8); }
+.job-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; position: relative; }
+.job-step { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; font-size: 11.5px; color: var(--muted, #8a94a8);
+  position: relative; font-family: var(--font-mono); }
+.job-step::before { content: ""; position: absolute; top: 11px; right: 50%; width: 100%; height: 2px; background: var(--line); z-index: 0; }
+.job-step:first-child::before { display: none; }
+.job-step.done::before, .job-step.now::before, .job-step.held::before { background: var(--accent); }
+.job-step-dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700;
+  background: var(--card); border: 2px solid var(--line); position: relative; z-index: 1; }
+.job-step.done { color: var(--text); }
+.job-step.done .job-step-dot { background: var(--accent); border-color: var(--accent); color: #050505; }
+.job-step.now { color: var(--text); font-weight: 700; }
+.job-step.now .job-step-dot { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 0 rgba(255,138,31,.6); animation: job-ping 1.4s ease-out infinite; }
+.job-step.held .job-step-dot { border-color: var(--warn); color: var(--warn); }
+@keyframes job-ping { to { box-shadow: 0 0 0 9px rgba(255,138,31,0); } }
+.job-steps.compact .job-step-label { font-size: 10.5px; }
+.job-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.clip-pill { background: rgba(255, 138, 31, .1); color: var(--accent); }
+.clip-pill.paused { background: rgba(255, 181, 71, .08); color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .is-running .job-bar .progress-fill, .job-step.now .job-step-dot { animation: none; } }
+.card-head > button { white-space: nowrap; flex: none; }
+@media (max-width: 480px) { .top-actions { gap: 6px; } .top-actions .pill { padding: 5px 8px; letter-spacing: .04em; } }
+.clip-pill .desktop-only { display: none; }
+@media (min-width: 900px) { .clip-pill .desktop-only { display: inline; } }

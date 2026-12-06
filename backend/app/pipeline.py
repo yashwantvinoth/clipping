@@ -1,4 +1,9 @@
 """The full clipping pipeline: link -> download -> transcribe -> pick moments -> render."""
+import json
+import time
+
+import numpy as np
+from dataclasses import asdict
 from pathlib import Path
 
 from . import ai, config, db, jobs, settings
@@ -8,6 +13,7 @@ from .media import extract_audio, loudness_curve, probe_video
 from .moments import find_moments
 from .reframe import plan_layout, track_faces
 from .render import render_clip
+from .models import Moment, Word
 from .transcribe import transcribe
 
 # Share of the progress bar each stage takes.
@@ -22,11 +28,28 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
     d = jobs.job_dir(job_id)
     d.mkdir(parents=True, exist_ok=True)
 
+    cur = jobs.get(job_id) or {}
+    stage_times = dict(cur.get("stage_times") or {})
+
     def step(stage: str, label: str, frac: float = 0.0, persist: bool = False) -> None:
-        if jobs.is_cancelled(job_id):
-            raise Cancelled()
+        jobs.checkpoint(job_id)  # stops here if the job was deleted or paused
         a, b = STAGES[stage]
-        jobs.update(job_id, persist=persist, status=stage, stage=label, progress=round(a + (b - a) * frac, 3))
+        extra = {}
+        if stage not in stage_times:
+            stage_times[stage] = time.time()
+            extra = {"stage_times": dict(stage_times)}
+            persist = True
+        jobs.update(job_id, persist=persist, status=stage, stage=label, progress=round(a + (b - a) * frac, 3), **extra)
+
+    # Work saved by an earlier, paused run of this job (so it continues instead of starting over).
+    cache_file = d / "progress.json"
+    cache = json.loads(cache_file.read_text()) if cache_file.is_file() else {}
+
+    def save_cache(**kw) -> None:
+        cache.update(kw)
+        tmp = d / "progress.json.tmp"
+        tmp.write_text(json.dumps(cache))
+        tmp.replace(cache_file)
 
     # 1. Download (or use a video file uploaded from this PC)
     if options.get("local_file"):
@@ -34,9 +57,13 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
         if not src.is_file():
             raise RuntimeError("The uploaded video file is missing. Please upload it again.")
         info = {"title": options.get("title") or src.stem}
+    elif cache.get("src") and (d / cache["src"]).is_file():
+        src, info = d / cache["src"], cache.get("info") or {}
     else:
         step("download", "Downloading video…", persist=True)
         src, info = download(url, d, lambda f: step("download", "Downloading video…", f))
+        keep = ("title", "thumbnail", "uploader", "channel", "creator", "webpage_url")
+        save_cache(src=src.name, info={k: info.get(k) for k in keep if info.get(k) is not None})
     meta = probe_video(src)
     jobs.update(job_id, title=info.get("title"), thumbnail=info.get("thumbnail"),
                 duration=meta["duration"], uploader=info.get("uploader"))
@@ -46,11 +73,17 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
     wav = d / "audio.wav"
     loud = None
     words = []
-    if meta["has_audio"]:
+    if "words" in cache:
+        words = [Word(**w) for w in cache["words"]]
+        loud = np.array(cache["loud"], dtype=np.float32) if cache.get("loud") is not None else None
+    elif meta["has_audio"]:
         extract_audio(src, wav)
         loud = loudness_curve(wav)
         words, _lang = transcribe(wav, lambda f: step("transcribe", "Transcribing speech…", f))
         wav.unlink(missing_ok=True)
+        save_cache(words=[asdict(w) for w in words], loud=[round(float(x), 2) for x in loud])
+    else:
+        save_cache(words=[], loud=None)
 
     # Who to credit: the channel being watched, or the video's uploader.
     credit_name = None
@@ -63,8 +96,8 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
     # 3. Pick moments
     step("find", "Finding the best moments…", persist=True)
     opts = options
-    moments = None
-    if words and ai.enabled():
+    moments = [Moment(**m) for m in cache["moments"]] if "moments" in cache else None
+    if moments is None and words and ai.enabled():
         step("find", "Claude is picking the best moments…", 0.3, persist=True)
         try:
             moments = ai.pick_moments(words, opts["clips"], opts["min_seconds"], opts["max_seconds"], info.get("title"))
@@ -77,15 +110,20 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
             words, count=opts["clips"], min_len=opts["min_seconds"], max_len=opts["max_seconds"],
             loud=loud, video_duration=meta["duration"],
         )
+    save_cache(moments=[asdict(m) for m in moments])
     if meta["duration"]:
         moments = [m for m in moments if m.start < meta["duration"] - 3]
     if not moments:
         raise RuntimeError("Couldn't find any usable moments in this video.")
 
     # 4. Render
-    clips = []
+    clips = [c for c in (cur.get("clips") or []) if (d / c["video"]).is_file()]  # made before a pause
+    done = {c["index"] for c in clips}
     n = len(moments)
+    jobs.update(job_id, clips_total=n)
     for i, m in enumerate(moments):
+        if i + 1 in done:
+            continue
         label = f"Making clip {i + 1} of {n}…"
         step("render", label, i / n, persist=True)
         start = max(m.start - 0.15, 0)
@@ -120,8 +158,10 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
             "video": f"{name}.mp4",
             "thumb": f"{name}.jpg",
         })
+        clips.sort(key=lambda c: c["index"])
         jobs.update(job_id, clips=clips)
 
     if not opts.get("keep_source"):
         src.unlink(missing_ok=True)
+    cache_file.unlink(missing_ok=True)
     jobs.update(job_id, status="done", stage="Done", progress=1.0, clips=clips)
