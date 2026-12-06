@@ -20,9 +20,13 @@ export const $ = (s, el = document) => el.querySelector(s);
 
 export function toast(msg) {
   const t = $("#toast");
+  // An open dialog sits in the browser's top layer, above everything else; show the toast inside it so it's visible.
+  const d = $("#modal");
+  const host = d && d.open ? d : document.body;
+  if (t.parentNode !== host) host.appendChild(t);
   t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => (t.hidden = true), 2600);
+  toast._t = setTimeout(() => (t.hidden = true), Math.max(2600, String(msg).length * 60));
 }
 
 export function modal(content, { onClose } = {}) {
