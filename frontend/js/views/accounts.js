@@ -52,6 +52,23 @@ export async function render(root) {
     return h("li", { class: "account-row" }, h("div", { class: "row grow-row" }, ...kids), actions);
   }
 
+  function igTokenBox() {
+    const input = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: "IGAA…" });
+    const btn = h("button", { type: "button", class: "primary-sm", onclick: async () => {
+      if (!input.value.trim()) return toast("Paste the token first");
+      btn.disabled = true;
+      try {
+        const r = await post("/api/accounts/instagram/token", { token: input.value.trim() });
+        toast(`Linked ${r.name}`); closeModal(); draw();
+      } catch (e) { toast(e.message); }
+      btn.disabled = false;
+    } }, "Link with token");
+    return h("div", { class: "field" }, h("span", { class: "field-label" }, "Quick link: paste an access token"),
+      h("p", { class: "hint" }, "In Meta's dashboard: Instagram use case → API setup → 2. Generate access tokens → Generate token next to your account. "
+        + "Copy the token (starts with IGAA) and paste it here. No app ID, secret or sign-in setup needed; ZofaxClipping renews it automatically."),
+      h("div", { class: "row" }, input, btn));
+  }
+
   function verifyBox(settings) {
     const status = h("div", { class: "small muted" });
     const refresh = async () => {
@@ -109,6 +126,7 @@ export async function render(root) {
     h("div", { class: "field" }, h("span", { class: "field-label" }, "Redirect URI"),
       h("div", { class: "row" }, h("code", { class: "code grow" }, info.redirect_uri), h("button", { type: "button", class: "ghost sm", onclick: () => copy(info.redirect_uri) }, "Copy"))),
     p === "tiktok" ? verifyBox(settings) : null,
+    p === "instagram" ? igTokenBox() : null,
     info.needs_https ? h("p", { class: "small warn-text" }, `${PLATFORM[p].name} only accepts https addresses. Set up phone access in Settings first, so this becomes an https address.`) : null,
     inputs.map(([, el, label]) => field(label, el)),
     err,

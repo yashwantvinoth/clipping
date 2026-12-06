@@ -17,7 +17,7 @@ import webbrowser
 from pathlib import Path
 
 APP = "ZofaxClipping"
-BUNDLED_VERSION = "2.4.4"  # the installer's version; keep in sync with backend/app/version.py (a test checks this)
+BUNDLED_VERSION = "2.4.5"  # the installer's version; keep in sync with backend/app/version.py (a test checks this)
 OLD_NAMES = ["Clipper"]  # earlier names of this app (their exe names and data folders)
 PORT = int(os.environ.get("CLIPPER_PORT", "8000"))
 HOST = os.environ.get("CLIPPER_HOST", "127.0.0.1")

@@ -705,6 +705,34 @@ def edit_account(aid: int, body: AccountPatch):
     return {"ok": True}
 
 
+class TokenIn(BaseModel):
+    token: str = Field(..., min_length=20, max_length=2000)
+
+
+@app.post("/api/accounts/instagram/token", dependencies=auth)
+def link_instagram_token(body: TokenIn):
+    """Link Instagram with an access token generated in Meta's developer dashboard ("Generate token")."""
+    from .platforms import instagram
+    token = body.token.strip()
+    acct = {"access_token": token, "refresh_token": None, "expires_at": time.time() + 60 * 86400}
+    try:
+        acct.update(instagram.profile(acct))
+    except PlatformError as e:
+        raise ValueError(f"Instagram didn't accept that token: {e}") from e
+    try:  # tokens from the dashboard last 60 days; renewing now also confirms the expiry date
+        acct.update(instagram.refresh(acct))
+    except PlatformError:
+        pass
+    existing = db.one("SELECT * FROM accounts WHERE platform='instagram' AND remote_id=?", (acct["remote_id"],))
+    if existing:
+        db.update("accounts", existing["id"], status="ok", error=None, **acct)
+    else:
+        db.insert("accounts", platform="instagram", data={}, status="ok", created=time.time(), **acct)
+    db.log(f"{'Re-linked' if existing else 'Linked'} Instagram account {acct.get('handle') or acct.get('name')} with an access token.",
+           kind="account", actor="you", platform="instagram")
+    return {"ok": True, "name": acct.get("handle") or acct.get("name")}
+
+
 @app.post("/api/accounts/{aid}/refresh", dependencies=auth)
 def refresh_account(aid: int):
     a = db.one("SELECT * FROM accounts WHERE id=?", (aid,))

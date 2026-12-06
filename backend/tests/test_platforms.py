@@ -259,3 +259,23 @@ def test_tiktok_only_flags_missing_public_posts(monkeypatch):
     out = tiktok.stats({"access_token": "x"}, [{"id": 1, "remote_id": "a", "privacy": "PUBLIC_TO_EVERYONE"},
                                                  {"id": 2, "remote_id": "b", "privacy": "SELF_ONLY"}])
     assert out == {1: {"deleted": True}}
+
+
+def test_link_instagram_with_token(app_env, monkeypatch):
+    from app.platforms import instagram as ig
+    monkeypatch.setattr(ig, "profile", lambda a: {"remote_id": "1784", "name": "Zofax", "handle": "zofax2op2btru",
+                                                   "avatar": None, "followers": 12})
+    monkeypatch.setattr(ig, "refresh", lambda a: {"access_token": "IGAAnew" + "x" * 20, "expires_at": time.time() + 5184000})
+    c = app_env["client"]
+    r = c.post("/api/accounts/instagram/token", json={"token": "IGAA" + "x" * 40})
+    assert r.status_code == 200 and r.json()["name"] == "zofax2op2btru"
+    accts = [a for a in c.get("/api/accounts").json() if a["platform"] == "instagram"]
+    assert len(accts) == 1 and accts[0]["followers"] == 12
+    # linking again updates the same account
+    assert c.post("/api/accounts/instagram/token", json={"token": "IGAA" + "y" * 40}).status_code == 200
+    assert len([a for a in c.get("/api/accounts").json() if a["platform"] == "instagram"]) == 1
+
+    def bad(a):
+        raise PlatformError("Invalid OAuth access token")
+    monkeypatch.setattr(ig, "profile", bad)
+    assert c.post("/api/accounts/instagram/token", json={"token": "IGAA" + "z" * 40}).status_code == 400
