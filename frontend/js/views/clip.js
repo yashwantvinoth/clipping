@@ -1,5 +1,5 @@
 import { auth, del, get, post, withToken } from "../api.js";
-import { isActive, jobProgress, pauseAllButton } from "../progress.js";
+import { failedJob, isActive, jobProgress, pauseAllButton } from "../progress.js";
 import { badge, confirmBox, dur, h, seg, toast, toggle } from "../ui.js";
 
 const LENGTHS = [["15-30", "15–30s"], ["20-60", "20–60s"], ["45-90", "45–90s"]];
@@ -81,6 +81,7 @@ export async function render(root, params) {
 
   function jobCard(j) {
     const active = isActive(j);
+    if (j.status === "error") return h("article", { class: "card" }, failedJob(j, load));
     if (active) {
       return h("article", { class: "card" }, jobProgress(j, { onChange: load }),
         j.clips.length ? h("div", { class: "mini-clips" }, j.clips.map((c) => clipTile(j, c))) : null);

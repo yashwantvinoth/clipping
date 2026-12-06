@@ -89,6 +89,23 @@ export function jobProgress(j, { onChange = () => {}, compact = false } = {}) {
       h("div", { class: "row" }, pauseBtn, stopBtn)));
 }
 
+// Card row for a video that failed, with Retry / Dismiss.
+export function failedJob(j, onChange = () => {}) {
+  const retry = h("button", { type: "button", class: "primary-sm" }, "↻ Retry");
+  retry.onclick = async () => {
+    retry.disabled = true;
+    try { await post(`/api/jobs/${j.id}/retry`); toast("Trying again. Finished parts are kept."); onChange(); }
+    catch (e) { toast(e.message); retry.disabled = false; }
+  };
+  const dismiss = h("button", { type: "button", class: "ghost sm" }, "Dismiss");
+  dismiss.onclick = async () => { await del(`/api/jobs/${j.id}`); onChange(); };
+  return h("div", { class: "job-progress is-failed" },
+    h("div", { class: "job-top" }, h("div", { class: "grow" },
+      h("b", { class: "ellipsis" }, j.title || j.url),
+      h("div", { class: "error small ellipsis-2" }, (j.source_name ? j.source_name + " · " : "") + (j.error || "Failed"))),
+      h("div", { class: "row" }, retry, dismiss)));
+}
+
 // "Pause all / Resume all" control with a short summary of what's going on.
 export function pauseAllButton(paused, onChange = () => {}) {
   const btn = h("button", { type: "button", class: paused ? "primary-sm" : "ghost sm" }, paused ? "▶ Resume all" : "❚❚ Pause all");

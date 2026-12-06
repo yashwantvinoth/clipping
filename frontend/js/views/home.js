@@ -1,6 +1,6 @@
 import { get, post, withToken } from "../api.js";
 import { refreshBadges } from "../app.js";
-import { clippingSummary, jobProgress, pauseAllButton } from "../progress.js";
+import { clippingSummary, failedJob, jobProgress, pauseAllButton } from "../progress.js";
 import { ago, badge, h, num, toast, when } from "../ui.js";
 
 export async function render(root) {
@@ -40,6 +40,11 @@ export async function render(root) {
         o.working.length > shown.length ? h("p", { class: "muted small" }, `+ ${o.working.length - shown.length} more waiting`) : null));
     }
 
+    if ((o.failed || []).length) {
+      kids.push(h("section", { class: "card" },
+        h("div", { class: "card-head" }, h("h2", {}, "Didn't finish"), h("span", { class: "muted small" }, "Last 3 days")),
+        h("div", {}, o.failed.map((j) => failedJob(j, () => draw().catch(() => {}))))));
+    }
     if (left) {
       kids.push(h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", {}, "Get set up"), h("span", { class: "muted" }, `${steps.length - left} of ${steps.length} done`)),

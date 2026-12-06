@@ -77,3 +77,44 @@ def test_pause_queued_job_and_restart_resume(app_env):
     jobs.load_all()
     assert wait_done(c, jid)["status"] == "done"
     assert c.post("/api/jobs/nope/pause").status_code == 404
+
+
+def test_interrupted_ffmpeg_retries_and_failed_retry(app_env, monkeypatch):
+    c, jobs = app_env["client"], app_env["jobs"]
+    from app import media, pipeline
+    real = pipeline.render_clip
+    n = {"render": 0}
+
+    def flaky(*a, **kw):
+        n["render"] += 1
+        if n["render"] == 1:  # first clip: ffmpeg killed from outside (app updating / window closed)
+            raise media.Interrupted("ffmpeg was interrupted")
+        return real(*a, **kw)
+
+    monkeypatch.setattr(pipeline, "render_clip", flaky)
+    monkeypatch.setattr(jobs.threading, "Timer", lambda s, f: type("T", (), {"start": lambda self: f()})())
+    jid = new_job(c)
+    j = wait_done(c, jid)
+    assert j["status"] == "done" and j["retries"] == 1 and len(j["clips"]) >= 1
+
+    # a failed video can be retried from the dashboard
+    def broken(*a, **kw):
+        raise RuntimeError("ffmpeg failed: something")
+    monkeypatch.setattr(pipeline, "render_clip", broken)
+    jid2 = new_job(c)
+    assert wait_done(c, jid2)["status"] == "error"
+    assert [f["id"] for f in c.get("/api/overview").json()["failed"]] == [jid2]
+    monkeypatch.setattr(pipeline, "render_clip", real)
+    assert c.post(f"/api/jobs/{jid2}/retry").status_code == 200
+    assert wait_done(c, jid2)["status"] == "done"
+    assert c.post(f"/api/jobs/{jid2}/retry").status_code == 404  # only failed ones
+
+
+def test_ffmpeg_errors_are_readable(tmp_path):
+    import pytest
+    from app import media
+    with pytest.raises(media.Interrupted):
+        media.run(["sh", "-c", "echo '[libx264 @ 0x1] kb/s:5837' >&2; echo 'Exiting normally, received signal 15.' >&2; exit 255"])
+    with pytest.raises(RuntimeError) as e:
+        media.run(["sh", "-c", "echo '[libx264 @ 0x1] frame stats' >&2; echo 'No such filter: foo' >&2; exit 1"])
+    assert "No such filter" in str(e.value) and "libx264" not in str(e.value)

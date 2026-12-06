@@ -18,6 +18,7 @@ from . import config
 _lock = threading.Lock()
 _jobs: dict[str, dict] = {}
 _executor = ThreadPoolExecutor(max_workers=1)  # clipping is CPU heavy; one at a time
+MAX_RETRIES = 3  # automatic retries when ffmpeg is interrupted from outside
 MAX_RESUMES = 4  # after this many restarts mid-job, give up (stops a crashing video from looping forever)
 ACTIVE = ("queued", "download", "transcribe", "find", "render")
 
@@ -78,6 +79,21 @@ def resume(job_id: str) -> bool:
         _save(job)
         waiting = job["status"] == "paused"
     if waiting and not all_paused():
+        _resubmit(job_id)
+    return True
+
+
+def retry(job_id: str) -> bool:
+    """Run a failed job again, keeping whatever it finished before it failed."""
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job or job["status"] != "error":
+            return False
+        job.update(error=None, retries=0, resumes=0, paused=False)
+        _save(job)
+    if all_paused():
+        update(job_id, status="paused", stage="Paused")
+    else:
         _resubmit(job_id)
     return True
 
@@ -191,6 +207,7 @@ def is_cancelled(job_id: str) -> bool:
 
 
 def _run(job_id: str) -> None:
+    from .media import Interrupted
     from .pipeline import Cancelled, run_pipeline
 
     job = get(job_id)
@@ -206,6 +223,16 @@ def _run(job_id: str) -> None:
         queue.on_job_done(job_id)
     except Paused:
         update(job_id, status="paused", stage="Paused", run_started=None)
+    except Interrupted as e:
+        # Stopped from outside (app updating/closing, PC shutting down). Keep the work done so far and try again;
+        # if the app is closing, the job is picked up again when it starts (see load_all).
+        n = (job.get("retries") or 0) + 1
+        if n > MAX_RETRIES:
+            update(job_id, status="error", error=str(e), stage="Failed")
+            queue.on_job_failed(job_id, str(e))
+            return
+        update(job_id, retries=n, status="queued", stage="Interrupted. Trying again…", run_started=None)
+        threading.Timer(5, lambda: _executor.submit(_run, job_id)).start()
     except Cancelled:
         shutil.rmtree(job_dir(job_id), ignore_errors=True)
     except Exception as e:  # noqa: BLE001

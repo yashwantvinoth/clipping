@@ -151,6 +151,8 @@ def overview():
     o["working"] = sorted((public_job(j) for j in jobs.list_jobs() if j["status"] not in ("done", "error")),
                           key=lambda j: (j["status"] in ("queued", "paused"), j["created"]))
     o["clipping_paused"] = jobs.all_paused()
+    o["failed"] = [public_job(j) for j in jobs.list_jobs() if j["status"] == "error"
+                   and j["created"] > time.time() - 3 * 86400][:5]
     o["unread_notifications"] = db.scalar("SELECT COUNT(*) FROM notifications WHERE read=0")
     return o
 
@@ -266,6 +268,18 @@ def resume_job(job_id: str):
     if not job or not jobs.resume(job_id):
         raise HTTPException(404, "That video isn't being clipped")
     db.log(f"Resumed clipping “{job.get('title') or job.get('url')}”.", kind="job", actor="you", ref=f"job:{job_id}")
+    return public_job(jobs.get(job_id))
+
+
+@app.post("/api/jobs/{job_id}/retry", dependencies=auth)
+def retry_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job or not jobs.retry(job_id):
+        raise HTTPException(404, "Only failed videos can be retried")
+    vid = (job.get("options") or {}).get("video_id")
+    if vid:
+        db.update("videos", vid, status="processing", note=None, updated=time.time())
+    db.log(f"Retrying “{job.get('title') or job.get('url')}”.", kind="job", actor="you", ref=f"job:{job_id}")
     return public_job(jobs.get(job_id))
 
 

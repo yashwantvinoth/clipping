@@ -596,3 +596,5 @@ a.banner { display: block; }
 @media (max-width: 480px) { .top-actions { gap: 6px; } .top-actions .pill { padding: 5px 8px; letter-spacing: .04em; } }
 .clip-pill .desktop-only { display: none; }
 @media (min-width: 900px) { .clip-pill .desktop-only { display: inline; } }
+.is-failed { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.is-failed .job-top { align-items: flex-start; flex-wrap: wrap; }
