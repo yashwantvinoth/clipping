@@ -137,7 +137,9 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
             title_card = settings.get("title_card")
         credit = f"Credit: {credit_name}" if (credit_name and settings.get("credit_overlay")) else None
         ass = None
-        if opts["captions"] and words:
+        if opts.get("plain"):  # raw ingredient for a ranking video: no text burned in
+            pass
+        elif opts["captions"] and words:
             ass = build_ass(words, start, end, config.CAPTION_FONT, style=style, title=m.title if title_card else None,
                             credit=credit)
         elif title_card or credit:
@@ -157,6 +159,10 @@ def run_pipeline(job_id: str, url: str, options: dict) -> None:
             "caption": m.caption,
             "video": f"{name}.mp4",
             "thumb": f"{name}.jpg",
+            # word timings relative to the clip, so a ranking video can caption it later
+            "words": [[round(max(w.start - start, 0), 2), round(min(w.end, end) - start, 2), w.text]
+                      for w in words if w.end > start and w.start < end],
+            "captioned": bool(ass),  # text already burned into the video
         })
         clips.sort(key=lambda c: c["index"])
         jobs.update(job_id, clips=clips)

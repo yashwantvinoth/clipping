@@ -12,7 +12,8 @@ DEFAULTS: dict = {
     "min_video_minutes": 3,
     "poll_minutes": 10,
     "automation_enabled": True,
-    "clipping_paused": False,    # Pause all clipping (jobs stop at the next checkpoint and continue on resume)
+    "clipping_paused": False,
+    "ranking_style": "",         # JSON: default look of Top-N ranking videos (Ranking studio → Save as default)    # Pause all clipping (jobs stop at the next checkpoint and continue on resume)
     "posting_gap_minutes": 90,
     "posting_start_hour": 9,
     "posting_end_hour": 23,

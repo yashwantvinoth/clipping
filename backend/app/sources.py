@@ -169,12 +169,21 @@ def queue_video(source: dict, v: dict, info: dict, backfill: bool = False) -> di
     from . import jobs
 
     opts = source.get("options") or {}
-    job = jobs.create(v["url"], {
-        "clips": int(opts.get("clips", 3)), "min_seconds": float(opts.get("min_seconds", 20)),
-        "max_seconds": float(opts.get("max_seconds", 60)), "captions": bool(opts.get("captions", True)),
-        "source_id": source["id"], "video_id": v["id"], "backfill": backfill,
-        "caption_style": opts.get("caption_style") or None, "title_card": opts.get("title_card"),
-    })
+    if opts.get("output") == "ranking":  # make one Top-N ranking video per upload instead of separate clips
+        from . import ranking
+        n = int(opts.get("ranking_count") or 5)
+        job_opts = ranking.ingredient_options(n + 2, float(opts.get("min_seconds", 20)), float(opts.get("max_seconds", 60)),
+                                              {"count": n, "hook": opts.get("ranking_hook") or None,
+                                               "account_ids": source.get("account_ids") or [], "auto_post": False})
+        job_opts.update(source_id=source["id"], video_id=v["id"], backfill=backfill)
+    else:
+        job_opts = {
+            "clips": int(opts.get("clips", 3)), "min_seconds": float(opts.get("min_seconds", 20)),
+            "max_seconds": float(opts.get("max_seconds", 60)), "captions": bool(opts.get("captions", True)),
+            "source_id": source["id"], "video_id": v["id"], "backfill": backfill,
+            "caption_style": opts.get("caption_style") or None, "title_card": opts.get("title_card"),
+        }
+    job = jobs.create(v["url"], job_opts)
     db.update("videos", v["id"], status="processing", job_id=job["id"], title=info.get("title") or v["title"],
               published=_timestamp(info) or v.get("published"), updated=time.time())
     return job

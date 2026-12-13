@@ -132,6 +132,10 @@ export async function render(root) {
     const tags = h("input", { class: "input", value: o.hashtags ?? "", placeholder: "Leave empty to use your default hashtags" });
     const rate = h("input", { class: "input", type: "number", min: 0, step: "0.01", value: o.campaign_rate ?? "", placeholder: "e.g. 1.50 (leave empty if not paid)" });
     let captions = o.captions !== false, latest = false;
+    let output = o.output || "clips";
+    const rankCount = h("select", { class: "input" }, [3, 5, 7, 10].map((x) => h("option", { value: x, selected: x === (o.ranking_count || 5) }, `Top ${x}`)));
+    const rankHook = h("input", { class: "input", value: o.ranking_hook || "", placeholder: "Hook title (default: your saved look's)", maxlength: 120 });
+    const rankBox = h("div", { class: "grid-2", hidden: output !== "ranking" }, rankCount, rankHook);
     const perm = h("select", { class: "input" }, PERMS.map(([v, l]) => h("option", { value: v, selected: (s?.permission || "unknown") === v }, l)));
     const permWarn = h("p", { class: "small warn-text", hidden: (s?.permission || "unknown") !== "unknown" },
       "⚠ Reposting someone's videos without permission can get copyright claims, blocked monetization or a banned account. Credit helps but doesn't make it legal. Prefer creators who allow clipping.");
@@ -148,7 +152,8 @@ export async function render(root) {
       const [mn, mx] = len.split("-").map(Number);
       const options = { clips: +count.value, min_seconds: mn, max_seconds: mx, captions, hashtags: tags.value.trim() || null, clip_latest: latest,
         campaign_rate: rate.value === "" ? null : Number(rate.value),
-        caption_style: capStyle.value || null, title_card: titleCard.value === "" ? null : titleCard.value === "on" };
+        caption_style: capStyle.value || null, title_card: titleCard.value === "" ? null : titleCard.value === "on",
+        output, ranking_count: +rankCount.value, ranking_hook: rankHook.value.trim() || null };
       try {
         if (s) await patch(`/api/sources/${s.id}`, { options, account_ids: [...chosen], auto_approve: auto, permission: perm.value });
         else await post("/api/sources", { url: url.value, options, account_ids: [...chosen], auto_approve: auto, permission: perm.value, backfill: past.value() });
@@ -158,6 +163,10 @@ export async function render(root) {
     } },
     h("h2", {}, s ? `Edit ${s.name}` : "Add channel or streamer"),
     !s && field("Channel or streamer", url, "YouTube channels and Twitch streamers are supported. Finished streams get clipped too."),
+    h("div", { class: "field" }, h("span", { class: "field-label" }, "Output"),
+      seg([["clips", "Separate clips"], ["ranking", "Top-N ranking video"]], output, (v) => { output = v; rankBox.hidden = v !== "ranking"; }),
+      h("span", { class: "hint" }, "Ranking: each upload becomes one countdown video of its best moments, using the look saved in Ranking studio."),
+      rankBox),
     field("Clip length", seg(LENGTHS, len, (v) => (len = v))),
     h("label", { class: "field" }, h("span", { class: "field-label" }, "Clips per video ", countVal), count),
     toggle(captions, (v) => (captions = v), "Animated captions"),

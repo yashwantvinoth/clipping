@@ -49,7 +49,7 @@ def build_ass(words: list[Word], clip_start: float, clip_end: float, font: str,
               margin_v: int = 560, font_size: int = 86, style: str = "yellow", title: str | None = None,
               title_seconds: float = 3.5, credit: str | None = None) -> str:
     st = STYLES.get(style) or STYLES["yellow"]
-    hl, base = st["highlight"], st["text"]
+    base = st["text"]
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -75,8 +75,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if credit:
         c = credit.replace("\\", "").replace("{", "(").replace("}", ")").strip()
         lines.append(f"Dialogue: 2,{_ts(0)},{_ts(clip_end - clip_start)},Credit,,0,0,0,,{c}")
+    lines += caption_events(clip_words, style)
+    return header + "\n".join(lines) + "\n"
+
+
+def cap_style_line(font: str, font_size: int, margin_v: int, style: str = "yellow", name: str = "Cap") -> str:
+    """The ASS Style line for word-by-word captions (bottom-centre, margin_v px from the bottom)."""
+    st = STYLES.get(style) or STYLES["yellow"]
+    base = st["text"]
+    return (f"Style: {name},{font},{font_size},{base},{base},{st['outline']},&H80000000&,-1,0,0,0,100,100,0,0,"
+            f"{st['border']},{st['outline_w']},{0 if st['border'] == 3 else 3},2,60,60,{margin_v},1")
+
+
+def caption_events(clip_words: list[Word], style: str = "yellow", offset: float = 0.0, name: str = "Cap") -> list[str]:
+    """Dialogue lines for words already relative to the clip (times shifted by offset)."""
+    st = STYLES.get(style) or STYLES["yellow"]
+    hl, base = st["highlight"], st["text"]
     pop_on = "\\fscx112\\fscy112" if st["pop"] else ""
     pop_off = "\\fscx100\\fscy100" if st["pop"] else ""
+    lines = []
     for group in group_words(clip_words):
         g_end = group[-1].end + 0.15
         for i, w in enumerate(group):
@@ -91,5 +108,5 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     parts.append(f"{{\\c{hl}{pop_on}}}{t}{{\\c{base}{pop_off}}}")
                 else:
                     parts.append(t)
-            lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Cap,,0,0,0,,{' '.join(parts)}")
-    return header + "\n".join(lines) + "\n"
+            lines.append(f"Dialogue: 0,{_ts(start + offset)},{_ts(end + offset)},{name},,0,0,0,,{' '.join(parts)}")
+    return lines

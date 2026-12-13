@@ -64,3 +64,35 @@ def loudness_curve(wav: Path, hop: float = 0.5) -> np.ndarray:
     frames = raw[: raw.size // n * n].reshape(-1, n)
     rms = np.sqrt((frames ** 2).mean(axis=1) + 1e-10)
     return 20 * np.log10(rms)
+
+
+def run_progress(cmd: list[str], total_seconds: float, on_progress, cwd: Path | None = None) -> None:
+    """Run ffmpeg reporting progress (0..1). If on_progress raises (pause/cancel), ffmpeg is stopped and it re-raises."""
+    import threading
+    cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                            **NO_WINDOW)
+    err_lines: list[str] = []
+    t = threading.Thread(target=lambda: err_lines.extend(proc.stderr), daemon=True)  # drain stderr
+    t.start()
+    try:
+        for line in proc.stdout:
+            if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                try:
+                    secs = int(line.split("=", 1)[1]) / 1e6
+                except ValueError:
+                    continue
+                if total_seconds > 0:
+                    on_progress(min(max(secs / total_seconds, 0.0), 1.0))
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    proc.wait()
+    t.join(timeout=5)
+    if proc.returncode != 0:
+        err = "".join(err_lines).strip()
+        if "received signal" in err or proc.returncode < 0:
+            raise Interrupted(f"{cmd[0]} was interrupted (the app or PC was closing). It will try again.")
+        lines = [ln for ln in err.splitlines() if ln.strip() and not ln.startswith(("[libx264", "[aac"))]
+        raise RuntimeError(f"{cmd[0]} failed:\n" + "\n".join(lines[-8:]))

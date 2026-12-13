@@ -8,6 +8,7 @@ const STEPS = [
   ["find", "Pick moments"],
   ["render", "Make clips"],
 ];
+const RANK_STEPS = [["find", "Prepare clips"], ["render", "Render ranking"]];
 const ORDER = STEPS.map(([k]) => k);
 
 export function secs(s) {
@@ -21,10 +22,10 @@ export function secs(s) {
 export const isActive = (j) => j.status !== "done" && j.status !== "error";
 
 // Which step the job is on (paused / queued jobs: the last step it reached).
-function stepIndex(j) {
-  const i = ORDER.indexOf(j.status);
+function stepIndex(j, order = ORDER) {
+  const i = order.indexOf(j.status);
   if (i >= 0) return i;
-  const reached = Object.keys(j.stage_times || {}).map((k) => ORDER.indexOf(k)).filter((x) => x >= 0);
+  const reached = Object.keys(j.stage_times || {}).map((k) => order.indexOf(k)).filter((x) => x >= 0);
   return reached.length ? Math.max(...reached) : -1;
 }
 
@@ -36,16 +37,19 @@ function statusLine(j) {
 }
 
 export function jobProgress(j, { onChange = () => {}, compact = false } = {}) {
-  const at = stepIndex(j);
+  const isRank = j.options?.kind === "ranking";
+  const steps_ = isRank ? RANK_STEPS : STEPS;
+  const at = stepIndex(j, steps_.map(([k]) => k));
   const paused = j.status === "paused";
   const queued = j.status === "queued";
   const pct = Math.round((j.progress || 0) * 100);
   const madeClips = (j.clips || []).length;
 
-  const steps = h("ol", { class: "job-steps" + (compact ? " compact" : "") }, STEPS.map(([key, label], i) => {
+  const steps = h("ol", { class: "job-steps" + (compact ? " compact" : "") + (isRank ? " two" : "") }, steps_.map(([key, label], i) => {
     const state = i < at ? "done" : i === at ? (paused || queued ? "held" : "now") : "todo";
     let sub = "";
-    if (key === "render" && j.clips_total) sub = `${madeClips}/${j.clips_total}`;
+    if (key === "render" && j.clips_total && !isRank) sub = `${madeClips}/${j.clips_total}`;
+    if (key === "render" && isRank && j.options?.segments) sub = `${j.options.segments} clips`;
     return h("li", { class: `job-step ${state}` },
       h("span", { class: "job-step-dot" }, state === "done" ? "✓" : String(i + 1)),
       h("span", { class: "job-step-label" }, label, sub ? h("small", {}, " " + sub) : null));
@@ -79,7 +83,7 @@ export function jobProgress(j, { onChange = () => {}, compact = false } = {}) {
     h("div", { class: "job-top" },
       j.thumbnail && !compact ? h("img", { class: "thumb-wide", src: j.thumbnail, alt: "", referrerpolicy: "no-referrer" }) : null,
       h("div", { class: "grow" },
-        h("b", { class: "ellipsis" }, j.title || j.url),
+        h("b", { class: "ellipsis" }, (isRank ? "🏆 " : j.options?.ranking_auto ? "🏆 Clips for: " : "") + (j.title || j.url)),
         h("div", { class: "muted small" }, (j.source_name ? j.source_name + " · " : "") + statusLine(j))),
       h("span", { class: "job-pct" }, `${pct}%`)),
     h("div", { class: "progress job-bar" }, h("div", { class: "progress-fill", style: { width: `${Math.max(2, pct)}%` } })),

@@ -167,6 +167,7 @@ class JobRequest(BaseModel):
     captions: bool = True
     account_ids: list[int] = []
     auto_post: bool = False
+    plain: bool = False  # raw clips for a ranking video: no captions, title or credit burned in
 
     @model_validator(mode="after")
     def _check(self):
@@ -182,7 +183,11 @@ class JobRequest(BaseModel):
 def public_job(job: dict) -> dict:
     base = f"/files/{job['id']}/"
     out = dict(job)
-    out["clips"] = [{**c, "video": base + c["video"], "thumb": base + c["thumb"]} for c in job.get("clips", [])]
+    out["clips"] = [{**{k: v for k, v in c.items() if k != "words"}, "video": base + c["video"], "thumb": base + c["thumb"]}
+                    for c in job.get("clips", [])]
+    out["options"] = {k: v for k, v in (job.get("options") or {}).items() if k != "spec"}
+    if (job.get("options") or {}).get("kind") == "ranking":
+        out["options"]["segments"] = len(((job.get("options") or {}).get("spec") or {}).get("segments") or [])
     src = (job.get("options") or {}).get("source_id")
     if src:
         out["source_name"] = db.scalar("SELECT name FROM sources WHERE id=?", (src,))
@@ -211,7 +216,7 @@ VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".flv", ".wmv"}
 @app.post("/api/jobs/upload", dependencies=auth)
 async def upload_job(request: Request, filename: str, clips: int = Query(5, ge=1, le=15),
                      min_seconds: float = Query(20, ge=5, le=170), max_seconds: float = Query(60, ge=10, le=180),
-                     captions: bool = True, auto_post: bool = False, account_ids: str = ""):
+                     captions: bool = True, auto_post: bool = False, account_ids: str = "", plain: bool = False):
     """Clip a video file sent from this PC or phone (the request body is the raw file)."""
     name = Path(filename.replace("\\", "/")).name
     ext = Path(name).suffix.lower()
@@ -233,7 +238,7 @@ async def upload_job(request: Request, filename: str, clips: int = Query(5, ge=1
     job = jobs.create(f"upload:{name}", {
         "clips": clips, "min_seconds": min_seconds, "max_seconds": max(max_seconds, min_seconds + 5),
         "captions": captions, "account_ids": ids, "auto_post": bool(auto_post and ids),
-        "local_file": str(dest), "title": title})
+        "local_file": str(dest), "title": title, "plain": plain})
     jobs.update(job["id"], title=title)
     db.log(f"Uploaded “{name}” ({size / 1e6:.0f} MB) and started clipping it ({clips} clips, "
            f"{min_seconds:.0f}–{max_seconds:.0f}s).", kind="job", actor="you", ref=f"job:{job['id']}")
@@ -269,6 +274,83 @@ def resume_job(job_id: str):
         raise HTTPException(404, "That video isn't being clipped")
     db.log(f"Resumed clipping “{job.get('title') or job.get('url')}”.", kind="job", actor="you", ref=f"job:{job_id}")
     return public_job(jobs.get(job_id))
+
+
+# ---------------------------------------------------------------- ranking studio
+
+class RankSegment(BaseModel):
+    job_id: str = Field(..., pattern=r"^[a-f0-9]{12}$")
+    idx: int = Field(..., ge=1, le=99)
+    label: str | None = Field(None, max_length=120)
+    start: float | None = Field(None, ge=0)
+    end: float | None = Field(None, ge=0)
+    rank: int | None = Field(None, ge=1, le=99)
+
+
+class RankingIn(BaseModel):
+    segments: list[RankSegment] = Field(..., min_length=1, max_length=15)
+    hook: str | None = Field(None, max_length=160)
+    style: dict = {}
+    account_ids: list[int] = []
+    auto_post: bool = False
+
+
+class AutoRankingIn(BaseModel):
+    url: str
+    count: int = Field(5, ge=2, le=15)
+    hook: str | None = Field(None, max_length=160)
+    min_seconds: float = Field(15, ge=5, le=170)
+    max_seconds: float = Field(40, ge=10, le=180)
+    account_ids: list[int] = []
+    auto_post: bool = False
+
+
+@app.get("/api/rankings/library", dependencies=auth)
+def ranking_library():
+    from . import ranking
+    return {"videos": ranking.library(), "fonts": list(ranking.FONTS), "caption_styles": {k: v["label"] for k, v in CAPTION_STYLES.items()}}
+
+
+@app.get("/api/rankings/style", dependencies=auth)
+def ranking_style():
+    from . import ranking
+    return {"style": ranking.saved_style(), "defaults": ranking.DEFAULT_STYLE}
+
+
+@app.put("/api/rankings/style", dependencies=auth)
+def save_ranking_style(style: dict = Body(..., embed=True)):
+    from . import ranking
+    st = ranking.save_style(style)
+    db.log("Saved the default look for ranking videos.", kind="settings", actor="you")
+    return {"style": st}
+
+
+@app.post("/api/rankings", dependencies=auth)
+def create_ranking(body: RankingIn):
+    from . import ranking
+    try:
+        job = ranking.create({"segments": [s.model_dump() for s in body.segments], "hook": body.hook, "style": body.style},
+                             account_ids=body.account_ids, auto_post=body.auto_post)
+    except ranking.RankingError as e:
+        raise ValueError(str(e)) from e
+    db.log(f"Started rendering the ranking video “{job.get('title')}” ({len(body.segments)} clips).", kind="job",
+           actor="you", ref=f"job:{job['id']}")
+    return public_job(job)
+
+
+@app.post("/api/rankings/auto", dependencies=auth)
+def auto_ranking(body: AutoRankingIn):
+    from . import ranking
+    m = URL_RE.search(body.url.strip())
+    if not m:
+        raise ValueError("Paste a video link (it should start with https://).")
+    url = m.group(0)
+    opts = ranking.ingredient_options(body.count + 2, body.min_seconds, max(body.max_seconds, body.min_seconds + 5), {
+        "count": body.count, "hook": body.hook, "account_ids": body.account_ids,
+        "auto_post": bool(body.auto_post and body.account_ids)})
+    job = jobs.create(url, opts)
+    db.log(f"Started an automatic Top {body.count} ranking from {url}.", kind="job", actor="you", ref=f"job:{job['id']}")
+    return public_job(job)
 
 
 @app.post("/api/jobs/{job_id}/retry", dependencies=auth)
@@ -453,6 +535,9 @@ class SourceOptions(BaseModel):
     min_video_minutes: float | None = None
     clip_latest: bool = False
     campaign_rate: float | None = Field(None, ge=0, le=1000)  # $ per 1,000 views, for paid clipping campaigns
+    output: str = Field("clips", pattern="^(clips|ranking)$")  # "ranking": one Top-N ranking video per upload
+    ranking_count: int = Field(5, ge=2, le=15)
+    ranking_hook: str | None = Field(None, max_length=120)
     caption_style: str | None = None   # None = use the default from Settings
     title_card: bool | None = None     # None = use the default from Settings
 

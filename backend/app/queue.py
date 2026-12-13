@@ -26,6 +26,16 @@ def on_job_done(job_id: str) -> None:
     if not job:
         return
     opts = job.get("options") or {}
+    if opts.get("ranking_auto"):
+        # Raw clips for an automatic ranking: turn them into the ranking video instead of sending them to Review.
+        from . import ranking
+        rj = ranking.start_auto(job)
+        if opts.get("video_id"):
+            db.update("videos", opts["video_id"], status="done", updated=time.time())
+        if rj:
+            db.log(f"Clipped “{job.get('title')}” and started its Top {len(rj['options']['spec']['segments'])} ranking video.",
+                   kind="clip", ref=f"job:{rj['id']}")
+        return
     source = db.one("SELECT * FROM sources WHERE id=?", (opts["source_id"],)) if opts.get("source_id") else None
     sopts = (source or {}).get("options") or {}
     account_ids = (source or {}).get("account_ids") or opts.get("account_ids") or []
