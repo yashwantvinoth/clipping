@@ -28,7 +28,7 @@ DEFAULT_STYLE = {
     "hook_on": True, "hook": "Top {n} best moments", "hook_highlight": ["{n}"],
     "font": "Archivo Black", "hook_size": 84, "hook_y": 9, "hook_hold": 0, "outline": 8,
     "text_color": "#FFFFFF", "hl_color": "#FFD21F",
-    "badge_on": True, "badge_color": "#FF8A1F", "gold_first": True,
+    "badge_on": True, "badge_color": "#FF8A1F", "gold_first": True, "credit_on": True,
     "label_on": True, "label_size": 92, "label_y": 62,
     "list_on": True, "list_size": 50, "list_y": 27,
     "captions_on": True, "caption_style": "yellow", "caption_size": 78, "caption_y": 80,
@@ -147,6 +147,27 @@ def _esc(t: str) -> str:
     return re.sub(r"\s+", " ", (t or "").replace("\\", "").replace("{", "(").replace("}", ")")).strip()
 
 
+def source_name(url: str | None) -> str:
+    """“TikTok”, “YouTube”… from a clip's link."""
+    host = re.sub(r"^www\.|^m\.|^vm\.|^vt\.", "", (re.match(r"https?://([^/]+)", url or "") or [None, ""])[1].lower())
+    names = {"youtube.com": "YouTube", "youtu.be": "YouTube", "tiktok.com": "TikTok", "instagram.com": "Instagram",
+             "twitter.com": "X", "x.com": "X", "reddit.com": "Reddit", "facebook.com": "Facebook", "fb.watch": "Facebook",
+             "twitch.tv": "Twitch", "clips.twitch.tv": "Twitch", "streamable.com": "Streamable"}
+    return names.get(host) or (host.split(".")[-2].capitalize() if host.count(".") >= 1 else "")
+
+
+def credits_block(segs: list[dict]) -> str:
+    """Every clip with who made it and where it's from, for the video description."""
+    lines = []
+    for s in sorted(segs, key=lambda x: x["rank"]):
+        who = s.get("credit") or "unknown creator"
+        where = source_name(s.get("credit_url"))
+        lines.append(f"#{s['rank']} {s.get('label') or 'Clip'}: {who}" + (f" on {where}" if where else ""))
+        if s.get("credit_url"):
+            lines.append(s["credit_url"])
+    return ("🎥 Clips & credits (all rights to the original creators):\n" + "\n".join(lines)) if lines else ""
+
+
 def _short(t: str, n: int) -> str:
     t = _esc(t)
     return t if len(t) <= n else t[: n - 1].rstrip() + "…"
@@ -174,7 +195,7 @@ Style: List,{font},{st["list_size"]},{text},{text},{black},&H80000000&,0,0,0,0,1
 Style: Badge,{font},64,&H00050505&,&H00050505&,{_ass_color(st["badge_color"])},&H00000000&,0,0,0,0,100,100,0,0,3,16,0,9,0,0,0,1
 Style: Gold,{font},64,&H00050505&,&H00050505&,{_ass_color(GOLD)},&H00000000&,0,0,0,0,100,100,0,0,3,16,0,9,0,0,0,1
 {cap_style_line(font, st["caption_size"], cap_margin, st["caption_style"])}
-Style: Credit,DejaVu Sans,34,&H30FFFFFF&,&H30FFFFFF&,&H60000000&,&H00000000&,-1,0,0,0,100,100,0,0,1,3,0,2,60,60,60,1
+Style: Credit,DejaVu Sans,30,&H00FFFFFF&,&H00FFFFFF&,&H90000000&,&H90000000&,-1,0,0,0,100,100,0,0,3,10,0,8,60,60,60,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -208,8 +229,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             words = [Word(max(a - s["start"], 0), min(b, s["end"]) - s["start"], t) for a, b, t in s["words"]
                      if b > s["start"] and a < s["end"]]
             ev += caption_events(words, st["caption_style"], offset=t0)
-        if s.get("credit") and settings.get("credit_overlay") and not s["captioned"]:
-            ev.append(f"Dialogue: 1,{_ts(t0)},{_ts(t1)},Credit,,0,0,0,,{_esc('Credit: ' + s['credit'])}")
+        if s.get("credit") and st.get("credit_on", True):
+            # At the top edge of the clip: the bottom of a Short is covered by YouTube's title and buttons.
+            cy = int(OUT_H * st["frame_top"] / 100) + 14 if st["fit"] == "framed" else int(OUT_H * 0.22)
+            where = source_name(s.get("credit_url"))
+            credit_text = _short(f"Credit: {s['credit']}" + (f" · {where}" if where else ""), 46)
+            ev.append(f"Dialogue: 3,{_ts(t0)},{_ts(t1)},Credit,,0,0,0,,{{\\an8\\pos({OUT_W // 2},{cy})}}{_esc(credit_text)}")
     if st["list_on"] and n_ranks:
         by_rank = {s["rank"]: s for s in segs}
         for r in range(1, n_ranks + 1):
@@ -336,10 +361,11 @@ def run_job(job_id: str, options: dict) -> None:
     shutil.rmtree(fonts, ignore_errors=True)
     order = sorted(segs, key=lambda s: s["rank"])
     listing = "\n".join(f"#{s['rank']} {s['label']}" for s in order if s.get("label"))
+    credits = credits_block(segs)
     creators = list(dict.fromkeys(s["credit"] for s in segs if s.get("credit")))
     title = one_line(hook) or f"Top {n}"
     clip = {"index": 1, "title": title, "text": listing, "start": 0, "end": round(total, 2), "duration": round(total, 1),
-            "score": None, "layout": "ranking", "caption": f"{title}\n\n{listing}".strip(),
+            "score": None, "layout": "ranking", "caption": f"{title}\n\n{credits or listing}".strip(),
             "video": "clip01.mp4", "thumb": "clip01.jpg", "words": [], "captioned": True}
     jobs.update(job_id, status="done", stage="Done", progress=1.0, clips=[clip], title=title,
                 credit_name=", ".join(creators) or None,

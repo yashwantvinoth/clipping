@@ -319,6 +319,7 @@ export async function render(root, params) {
       onOff("Rank badge", "badge_on", "The #N pill in the top right, changing with each clip."),
       st.badge_on ? color("Badge colour", "badge_color") : null,
       st.badge_on ? onOff("Gold badge for #1", "gold_first") : null,
+      onOff("Credit each clip", "credit_on", "“Credit: creator · platform” at the top of each clip while it plays. Every clip's creator and link also go in the description."),
       onOff("Clip label", "label_on", "Each clip's name, big, while it plays. Edit names in the timeline."),
       st.label_on ? h("div", { class: "grid-2" }, slider("Size", "label_size", 30, 180, 1, "px"), slider("Height", "label_y", 5, 95, 1, "%")) : null,
       onOff("Countdown list", "list_on", "Every number on screen from the start; names fill in as their clips play."),

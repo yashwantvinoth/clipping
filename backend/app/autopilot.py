@@ -653,7 +653,8 @@ def run_gather(job_id: str, options: dict) -> None:
         clips.append({"remote_id": remote, "url": info.get("webpage_url") or cand["url"],
                       "title": info.get("title") or cand["title"] or f"Clip {i}",
                       "views": info.get("view_count") or cand["views"] or 0,
-                      "creator": info.get("channel") or info.get("uploader") or cand.get("creator"),
+                      "creator": (info.get("channel") or info.get("uploader") or cand.get("creator")
+                                  or (f"@{info['uploader_id']}" if info.get("uploader_id") else None)),
                       "video": name, "thumb": f"clip{i:02d}.jpg", "start": start, "end": end,
                       "duration": round(probe_video(d / name)["duration"], 2), "mine": cand["id"].startswith("link:")})
         cache_f.write_text(json.dumps(cache))

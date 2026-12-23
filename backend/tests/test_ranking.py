@@ -86,3 +86,22 @@ def test_build_ass_layers():
     assert ass.count("Badge,,") == 1 and ass.count("Gold,,") == 1 and " #2 " in ass and "First (x)" in ass  # #1 is gold
     assert "HELLO" in ass  # captions for the clip without burned-in text
     assert ass.count("List,,") >= 4
+
+
+def test_every_clip_is_credited():
+    from pathlib import Path
+
+    from app import ranking
+    segs = [{"path": Path("x"), "start": 0, "end": 3, "rank": 2, "label": "Cat vs water", "words": [], "captioned": True,
+             "credit": "@catlover", "credit_url": "https://www.tiktok.com/@catlover/video/1", "t0": 0, "t1": 3},
+            {"path": Path("y"), "start": 0, "end": 3, "rank": 1, "label": "Pizza thief", "words": [], "captioned": True,
+             "credit": "Funny Pets", "credit_url": "https://youtube.com/shorts/abc", "t0": 3, "t1": 6}]
+    ass = ranking.build_ass(ranking.normalize_style({}), segs, "Ranking cats", 6)
+    # On screen, at the top of the clip (not under YouTube's buttons), for every clip, even with burned-in text.
+    assert "Credit: @catlover · TikTok" in ass and "Credit: Funny Pets · YouTube" in ass
+    assert ass.count("Credit,,") == 2 and "\\an8\\pos(540,378)" in ass
+    assert "Credit," not in ranking.build_ass(ranking.normalize_style({"credit_on": False}), segs, "x", 6).split("[Events]")[1]
+    block = ranking.credits_block(segs)
+    assert block.index("#1 Pizza thief: Funny Pets on YouTube\nhttps://youtube.com/shorts/abc") < block.index("#2 Cat vs water")
+    assert "https://www.tiktok.com/@catlover/video/1" in block
+    assert ranking.source_name("https://vm.tiktok.com/x") == "TikTok" and ranking.source_name("https://www.instagram.com/reel/1") == "Instagram"

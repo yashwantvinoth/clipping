@@ -51,6 +51,8 @@ def on_job_done(job_id: str) -> None:
     account_ids = (source or {}).get("account_ids") or opts.get("account_ids") or []
     hashtags = sopts.get("hashtags") or opts.get("hashtags")
     credit = credit_line(job.get("credit_name"), job.get("credit_url"))
+    if any(c.get("layout") == "ranking" for c in job.get("clips") or []):
+        credit = ""  # rankings already list every clip's creator and link in their caption
     now = time.time()
     new_ids = []
     for c in job["clips"]:
