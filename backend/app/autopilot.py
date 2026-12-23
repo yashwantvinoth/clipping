@@ -67,6 +67,7 @@ DEFAULT_CFG = {
     "post_times": [],       # exact posting times, "HH:MM" on the PC's clock; per_day = how many there are
     "clips": 5,
     "clip_seconds": 7.0,
+    "clip_source": "tiktok",  # where to look for clips: "tiktok" (then YouTube Shorts if short) or "youtube"
     "also_post": [],        # other accounts (TikTok / Instagram) that get the same videos
     "hashtags": "#shorts #ranking #viral",
     "setup": {},
@@ -104,6 +105,8 @@ def cfg(aid: int) -> dict:
     c["setup"] = {"done": {}, "channel": None, "brand_name": "", "email": "", **(c["setup"] or {})}
     if c["niche"] not in NICHES:
         c["niche"] = None
+    if c["clip_source"] not in ("tiktok", "youtube"):
+        c["clip_source"] = "tiktok"
     return c
 
 
@@ -477,7 +480,7 @@ def start_topic(tid: int, actor: str = "system") -> dict:
     c = cfg(aid)
     opts = {"kind": "ap_gather", "topic_id": tid, "account_id": aid, "title": t["title"],
             "highlight": t.get("highlight") or [], "query": t.get("query") or t["title"], "links": t.get("links") or [],
-            "count": c["clips"], "clip_seconds": c["clip_seconds"], "plain": True}
+            "count": c["clips"], "clip_seconds": c["clip_seconds"], "source": c["clip_source"], "plain": True}
     job = jobs.create(f"topic:{t['title'].replace(chr(10), ' ')}", opts)
     name = db.scalar("SELECT name FROM accounts WHERE id=?", (aid,))
     jobs.update(job["id"], title=t["title"].replace("\n", " "), channel_name=name)
@@ -486,6 +489,76 @@ def start_topic(tid: int, actor: str = "system") -> dict:
     db.log(f"Started making “{t['title'].replace(chr(10), ' ')}” for {name}.", kind="automation", actor=actor,
            platform="youtube", ref=f"job:{job['id']}")
     return jobs.get(job["id"])
+
+
+STOP_WORDS = {"ranking", "top", "the", "of", "in", "most", "ever", "moments", "videos", "video", "clips", "clip", "history",
+              "a", "an", "and", "on", "to", "for", "with", "shorts", "best", "funniest", "craziest", "wildest", "insane",
+              "cutest", "luckiest", "smartest", "biggest", "viral", "compilation"}
+
+
+def tiktok_tags(query: str) -> list[str]:
+    """Hashtags to look up on TikTok for a topic: "funniest cute cat fails" → cutecatfails, catfails, cutecat, fails…"""
+    words = [w for w in re.findall(r"[a-z0-9]+", re.sub(r"#\w+", "", (query or "").lower())) if w not in STOP_WORDS]
+    if not words:
+        return []
+    tags = ["".join(words[-3:]), "".join(words[-2:]), "".join(words), words[-1]]
+    if len(words) >= 2:
+        tags.append(words[0] + words[-1])
+    return [t for t in dict.fromkeys(tags) if 3 <= len(t) <= 40][:4]
+
+
+def _ydl_opts() -> dict:
+    from . import config
+    opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True}
+    if config.YTDLP_COOKIES:
+        opts["cookiefile"] = config.YTDLP_COOKIES
+    return opts
+
+
+def search_tiktok(query: str, limit: int = SEARCH_RESULTS) -> list[dict]:
+    """Popular TikToks for a topic, from TikTok's hashtag pages (TikTok's own ranking of what's popular)."""
+    import yt_dlp
+    out, seen = [], set()
+    per_tag = max(limit // 2, 10)
+    for tag in tiktok_tags(query):
+        try:
+            with yt_dlp.YoutubeDL({**_ydl_opts(), "playlistend": per_tag}) as ydl:
+                res = ydl.extract_info(f"https://www.tiktok.com/tag/{tag}", download=False) or {}
+        except Exception:  # noqa: BLE001, S112  (TikTok blocks some requests; the other tags or YouTube fill in)
+            continue
+        for pos, e in enumerate(res.get("entries") or []):
+            vid = e and (e.get("id") or "")
+            if not vid or vid in seen:
+                continue
+            d = e.get("duration") or 0
+            if d and not (3 <= d <= MAX_SOURCE_SECONDS):
+                continue
+            seen.add(vid)
+            handle = e.get("uploader") or e.get("channel")
+            url = e.get("url") or e.get("webpage_url") or (f"https://www.tiktok.com/@{handle}/video/{vid}" if handle else None)
+            if not url:
+                continue
+            out.append({"id": f"tiktok:{vid}", "url": url, "title": e.get("title") or e.get("description") or "",
+                        "views": e.get("view_count") or 0, "duration": d, "rank": pos,
+                        "creator": f"@{handle}" if handle and not handle.startswith("@") else handle})
+        if len(out) >= limit:
+            break
+    # Most viewed first when TikTok says; otherwise keep TikTok's own order (it puts popular ones first).
+    return sorted(out, key=lambda x: (-(x["views"] or 0), x["rank"]))[:limit]
+
+
+def find_clips(query: str, source: str = "tiktok", want: int = 15) -> list[dict]:
+    """Candidates for a topic: TikTok first (recommended), topped up with YouTube Shorts when there aren't enough."""
+    found = []
+    if source == "tiktok":
+        found = search_tiktok(query)
+        if not found:
+            db.log(f"TikTok didn't return clips for “{query}” (it sometimes blocks requests); searched YouTube Shorts instead.",
+                   level="warn", kind="automation")
+    if len(found) < want:
+        ids = {c["id"] for c in found}
+        found += [c for c in search(query) if c["id"] not in ids]
+    return found
 
 
 def search(query: str, limit: int = SEARCH_RESULTS) -> list[dict]:
@@ -606,7 +679,8 @@ def run_gather(job_id: str, options: dict) -> None:
         cands = [{"id": f"link:{u}", "url": u, "title": "", "views": 0, "duration": 0, "creator": None} for u in links]
         if len(cands) < want:
             used = {r["remote_id"] for r in db.all("SELECT remote_id FROM used_media")}
-            found = [c for c in search(options.get("query") or options.get("title") or "") if c["id"] not in used]
+            q = options.get("query") or options.get("title") or ""
+            found = [c for c in find_clips(q, options.get("source") or "youtube", want * 3) if c["id"] not in used]
             cands += found[: want * 3]
         cache["candidates"] = cands
         cache["clips"] = []

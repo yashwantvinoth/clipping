@@ -4,7 +4,7 @@ import { del, get, patch, post, put, withToken } from "../api.js";
 import { refreshBadges } from "../app.js";
 import { connectYouTube, listChannels, nichePicker, timesEditor } from "../channels.js";
 import { clippingSummary, failedJob, jobProgress, pauseAllButton } from "../progress.js";
-import { avatar, badge, confirmBox, empty, field, h, num, toast, toggle, when } from "../ui.js";
+import { avatar, badge, confirmBox, empty, field, h, num, seg, toast, toggle, when } from "../ui.js";
 
 // A topic title as it appears on the video: two lines, key words in colour.
 export function titleView(title, highlight = [], cls = "") {
@@ -219,7 +219,7 @@ async function renderChannel(root, aid, sharedLink) {
       try {
         const t = times.value();
         if (!t.length || new Set(t).size !== t.length) throw new Error("Give each post its own time.");
-        await put(api, { theme: val.theme.trim(), post_times: t, clips: val.clips, clip_seconds: val.clip_seconds,
+        await put(api, { theme: val.theme.trim(), post_times: t, clip_source: val.clip_source, clips: val.clips, clip_seconds: val.clip_seconds,
           hashtags: val.hashtags });
         toast("Saved"); editing = false; draw();
       } catch (e) { toast(e.message); }
@@ -239,6 +239,9 @@ async function renderChannel(root, aid, sharedLink) {
           field("Clips per video", sel("clips", [4, 5, 6], (x) => `${x} clips${x === 5 ? " (best)" : ""}`), "4 to 6 works best."),
           field("Each clip plays", sel("clip_seconds", [4, 5, 7, 10], (x) => `up to ${x}s`), "Short keeps people watching.")),
         times.el,
+        field("Find clips on", seg([["tiktok", "TikTok (recommended)"], ["youtube", "YouTube Shorts"]], c.clip_source,
+          (v) => { val.clip_source = v; editing = true; }),
+          "TikTok has the most viral clips: the Autopilot searches TikTok hashtags for each topic and tops up with YouTube Shorts if it needs more."),
         field("Hashtags", tags),
         h("div", { class: "row end" }, save)));
   }

@@ -25,6 +25,7 @@ def setup_fakes(app_env, wide_video, monkeypatch):
                      "webpage_url": url, "channel": "Creator " + url[-1], "view_count": 1000 * (10 - int(url[-1]))}
 
     monkeypatch.setattr(autopilot, "search", fake_search)
+    monkeypatch.setattr(autopilot, "search_tiktok", lambda q, limit=30: [])  # no network in tests: YouTube fills in
     monkeypatch.setattr(autopilot, "_download", fake_download)
     return autopilot, searched
 
@@ -257,3 +258,52 @@ def test_two_line_hook_and_framed_render(app_env):
     assert "Ranking funniest\\N" in ass and "}instant{" in ass and "}regret{" in ass
     assert ",Gold," in ass  # #1 gets the gold badge
     assert ranking.fill_template("Top {n}\nbest", 5) == "Top 5\nbest"
+
+
+def test_tiktok_search_first_then_youtube(app_env, monkeypatch):
+    import yt_dlp
+
+    from app import autopilot
+    pages = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            pages.setdefault(url, self.opts.get("playlistend"))
+            if url.endswith("/tag/cats"):
+                raise RuntimeError("blocked")  # one tag failing doesn't stop the others
+            return {"entries": [
+                {"id": "111", "url": "https://www.tiktok.com/@kitty/video/111", "title": "cat jumps", "view_count": 5_000_000,
+                 "duration": 12, "uploader": "kitty"},
+                {"id": "222", "title": "too long", "duration": 900, "uploader": "x"},
+                {"id": "333", "url": "https://www.tiktok.com/@paws/video/333", "title": "cat sneeze", "view_count": 9_000_000,
+                 "duration": 8, "uploader": "paws"}]}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    found = autopilot.search_tiktok("funniest cute cats #shorts")
+    assert "https://www.tiktok.com/tag/cutecats" in pages and "https://www.tiktok.com/tag/cats" in pages
+    assert [f["id"] for f in found] == ["tiktok:333", "tiktok:111"]  # most viewed first, too-long dropped, no dupes
+    assert found[0]["creator"] == "@paws" and found[0]["url"].startswith("https://www.tiktok.com/@paws")
+
+    yt = [{"id": "youtube:a", "url": "https://youtube.com/shorts/a", "title": "", "views": 1, "duration": 10, "creator": "A"}]
+    monkeypatch.setattr(autopilot, "search", lambda q, limit=30: yt)
+    mixed = autopilot.find_clips("cute cats", "tiktok", want=5)
+    assert [m["id"] for m in mixed] == ["tiktok:333", "tiktok:111", "youtube:a"]  # TikTok first, YouTube tops up
+    assert [m["id"] for m in autopilot.find_clips("cute cats", "youtube")] == ["youtube:a"]
+    monkeypatch.setattr(autopilot, "search_tiktok", lambda q, limit=30: [])
+    assert [m["id"] for m in autopilot.find_clips("cute cats", "tiktok")] == ["youtube:a"]  # TikTok blocked: still works
+
+    # Per channel setting, TikTok by default.
+    c, db = app_env["client"], app_env["db"]
+    aid = db.insert("accounts", platform="youtube", remote_id="UC1", name="Cats", status="ok", created=time.time())
+    assert c.get(f"/api/autopilot/{aid}").json()["config"]["clip_source"] == "tiktok"
+    assert c.put(f"/api/autopilot/{aid}", json={"clip_source": "youtube"}).json()["config"]["clip_source"] == "youtube"
+    assert c.put(f"/api/autopilot/{aid}", json={"clip_source": "vimeo"}).status_code == 422

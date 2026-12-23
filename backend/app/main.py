@@ -9,6 +9,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -426,6 +427,7 @@ class AutopilotIn(BaseModel):
     per_day: int | None = Field(None, ge=1, le=10)
     post_times: list[str] | None = Field(None, max_length=10)
     clips: int | None = Field(None, ge=4, le=6)
+    clip_source: Literal["tiktok", "youtube"] | None = None
     clip_seconds: float | None = Field(None, ge=3, le=20)
     also_post: list[int] | None = None
     hashtags: str | None = Field(None, max_length=300)
