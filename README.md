@@ -16,14 +16,15 @@ and posts it to the channel on a smart schedule. More niches will be added later
 
 | | |
 |---|---|
-| **Channels** | Connect a channel (Google asks which channel each time, so brand channels on one Google account work), then choose its niche, how many times a day it posts and at exactly what times. Its subject is optional: leave it empty and each Short gets a different subject, with more videos for the subjects that do best on that channel. Every channel has its own on/off switch, review toggle, plan, topic queue and checklist. Videos can also be cross-posted to TikTok or Instagram accounts. |
+| **Channels** | Connect a channel (Google asks which channel each time, so brand channels on one Google account work), then choose its niche, how many times a day it posts and at exactly what times. Its subject is optional: leave it empty and each Short gets a different subject, with more videos for the subjects that do best on that channel. Every channel has its own on/off switch, review toggle, plan, topic queue and checklist. |
 | **Setup guide** | Per channel, step by step: pick a niche, aged or new channel, a 2-day warm-up, check feature eligibility, brand the channel (name ideas, a profile-picture prompt, a ready-made description with copyright note). |
 | **Autopilot** | On/off switch, videos per day, clips per video. Keeps a topic queue (written by Claude if you add a key, built-in ideas otherwise, or your own), searches Shorts for the most-viewed clips (or uses links you give it), picks the best few seconds of each, and renders the video. |
 | **The format** | Two-line title with its key words in colour, the clip under the title, #N badge (gold for #1), a countdown list that fills in, a name for each clip and the creator credited. Opens with a strong clip and ends on the most-viewed one as #1. |
 | **Check before posting** | A toggle. On: each finished video waits in Review to be approved or edited. Off: videos go straight onto the posting schedule. |
 | **Video editor** | Open any video in the editor (from Review or the Autopilot): reorder, trim, rename clips, change the title, colours, font and layout, then save a new version. |
 | **Performance** | Average view duration (aim for 100%+) from YouTube Analytics, and swipe-away rate (aim for 20% or less), with advice for each video. |
-| **Accounts, schedule, notifications** | Link YouTube (also TikTok and Instagram), smart posting times, push notifications and pause/resume of everything. |
+| **Accounts, schedule, notifications** | YouTube channels only (TikTok and Instagram were removed in v2.9.0), push notifications and pause/resume of everything. |
+| **Delete everything** | Settings → Delete everything: deletes every video the app posted on YouTube (after re-linking each channel with the “manage videos” permission) and every clip, video, topic and stat in the app. TikTok/Instagram posts can't be deleted by apps, so it lists their links to delete by hand. |
 
 The previous “clip whole channels” version is v2.5.0 (commit 9614040) in this repository's history.
 
@@ -35,18 +36,15 @@ The previous “clip whole channels” version is v2.5.0 (commit 9614040) in thi
 2. **Follow the checklist on the Home screen:**
    1. Set a password (Settings).
    2. Set up phone access with free Tailscale Funnel: [docs/SETUP-PHONE.md](docs/SETUP-PHONE.md).
-   3. Create your free developer apps:
-      [YouTube](docs/SETUP-YOUTUBE.md) · [TikTok](docs/SETUP-TIKTOK.md) · [Instagram](docs/SETUP-INSTAGRAM.md).
+   3. Create your free YouTube developer app: [docs/SETUP-YOUTUBE.md](docs/SETUP-YOUTUBE.md).
    4. Connect your YouTube channels (Autopilot → Connect a channel) and choose each one's niche.
    5. Follow each channel's setup guide, then switch its autopilot on.
 3. **On your iPhone**, open your Tailscale address in Safari → Share → **Add to Home Screen**.
 
 ### Know before you go
 
-- **YouTube and TikTok posts are private until each platform approves your developer app.**
-  Google and TikTok both offer a free review. Until then, YouTube uploads are private (switch
-  them to public in YouTube Studio) and TikTok posts are "Only me" (or use Drafts mode and
-  tap Post in TikTok). Instagram works publicly right away for your own account.
+- **YouTube posts are private until Google approves your developer app** (a free review).
+  Until then, switch them to public yourself in YouTube Studio.
 - **The PC must stay on.** ZofaxClipping stops it from sleeping while automation is on.
 - **Only clip content you have the rights to use**, or that a clipping campaign allows.
   Reposting other people's videos without permission gets accounts struck or banned.

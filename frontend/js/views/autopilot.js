@@ -212,14 +212,6 @@ async function renderChannel(root, aid, sharedLink) {
       onfocus: () => (editing = true), onblur: () => (editing = false), oninput: () => (val.theme = niche.value) });
     const sel = (key, opts, fmt) => h("select", { class: "input", onchange: (e) => { val[key] = Number(e.target.value); editing = true; } },
       opts.map((x) => h("option", { value: x, selected: Number(c[key]) === x }, fmt(x))));
-    const chosen = new Set(c.also_post);
-    const extra = accounts.filter((a) => a.platform !== "youtube");
-    const chips = h("div", { class: "chips" }, extra.length ? extra.map((a) => {
-      const chip = h("button", { type: "button", class: "chip" + (chosen.has(a.id) ? " on" : ""), onclick: () => {
-        chosen.has(a.id) ? chosen.delete(a.id) : chosen.add(a.id); chip.classList.toggle("on"); editing = true;
-      } }, avatar(a.avatar, a.name), h("span", {}, a.name), badge(a.platform));
-      return chip;
-    }) : h("a", { class: "link small", href: "#accounts" }, "Link TikTok or Instagram in Accounts →"));
     const tags = h("input", { class: "input", value: c.hashtags, maxlength: 300, onfocus: () => (editing = true), onblur: () => (editing = false),
       oninput: () => (val.hashtags = tags.value) });
     const save = h("button", { class: "primary-sm", onclick: async () => {
@@ -228,7 +220,7 @@ async function renderChannel(root, aid, sharedLink) {
         const t = times.value();
         if (!t.length || new Set(t).size !== t.length) throw new Error("Give each post its own time.");
         await put(api, { theme: val.theme.trim(), post_times: t, clips: val.clips, clip_seconds: val.clip_seconds,
-          hashtags: val.hashtags, also_post: [...chosen] });
+          hashtags: val.hashtags });
         toast("Saved"); editing = false; draw();
       } catch (e) { toast(e.message); }
       save.disabled = false;
@@ -247,8 +239,6 @@ async function renderChannel(root, aid, sharedLink) {
           field("Clips per video", sel("clips", [4, 5, 6], (x) => `${x} clips${x === 5 ? " (best)" : ""}`), "4 to 6 works best."),
           field("Each clip plays", sel("clip_seconds", [4, 5, 7, 10], (x) => `up to ${x}s`), "Short keeps people watching.")),
         times.el,
-        h("div", { class: "field" }, h("span", { class: "field-label" }, "Also post to (optional)"), chips,
-          h("span", { class: "hint" }, "Videos always go to this YouTube channel. Pick TikTok or Instagram accounts to post the same videos there too.")),
         field("Hashtags", tags),
         h("div", { class: "row end" }, save)));
   }
@@ -264,7 +254,7 @@ async function renderChannel(root, aid, sharedLink) {
       onfocus: () => (editing = true), onblur: () => (editing = false) });
     const hl = h("input", { class: "input", maxlength: 60, placeholder: "Words to colour, e.g. instant regret (optional)",
       onfocus: () => (editing = true), onblur: () => (editing = false) });
-    const links = h("textarea", { class: "input", rows: 2, placeholder: "Optional: TikTok / YouTube / Instagram links of clips to use, one per line. Empty = the Autopilot finds them.",
+    const links = h("textarea", { class: "input", rows: 2, placeholder: "Optional: links of clips to use (YouTube, TikTok, Instagram…), one per line. Empty = the Autopilot finds them.",
       onfocus: () => (editing = true), onblur: () => (editing = false) }, sharedLink || "");
     const add = h("button", { class: "primary-sm", onclick: async () => {
       if (title.value.trim().length < 3) return toast("Write a topic first");

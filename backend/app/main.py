@@ -1022,7 +1022,7 @@ def oauth_callback(name: str, state: str = "", code: str = "", error: str = "", 
     data = acct.pop("data", {})
     existing = db.one("SELECT * FROM accounts WHERE platform=? AND remote_id=?", (name, acct["remote_id"]))
     if existing:
-        db.update("accounts", existing["id"], status="ok", error=None, **acct)
+        db.update("accounts", existing["id"], status="ok", error=None, data={**(existing.get("data") or {}), **data}, **acct)
         aid = existing["id"]
     else:
         aid = db.insert("accounts", platform=name, data=data, status="ok", created=time.time(), **acct)
@@ -1104,6 +1104,30 @@ def delete_account(aid: int):
         _ap().on_channel_removed(aid)
     db.execute("DELETE FROM accounts WHERE id=?", (aid,))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- delete everything
+
+class WipeIn(BaseModel):
+    confirm: str
+    delete_youtube: bool = True
+
+
+@app.get("/api/wipe", dependencies=auth)
+def wipe_summary():
+    from . import wipe
+    return wipe.summary()
+
+
+@app.post("/api/wipe", dependencies=auth)
+def wipe_start(body: WipeIn):
+    from . import wipe
+    if body.confirm.strip().upper() != "DELETE":
+        raise ValueError("Type DELETE to confirm.")
+    db.log("Started deleting everything" + (" (including the YouTube videos)" if body.delete_youtube else "") + ".",
+           level="warn", kind="system", actor="you")
+    wipe.start(body.delete_youtube)
+    return wipe.summary()
 
 
 # ---------------------------------------------------------------- stats, activity, settings

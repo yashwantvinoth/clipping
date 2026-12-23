@@ -19,7 +19,7 @@ export async function render(root) {
   async function draw() {
     const [accounts, platforms, settings, meta] = await Promise.all([get("/api/accounts"), get("/api/platforms"), get("/api/settings"), listChannels()]);
     channelMeta = meta;
-    root.replaceChildren(...Object.keys(PLATFORM).filter((p) => p !== "twitch").map((p) => section(p, platforms[p], accounts.filter((a) => a.platform === p), settings)));
+    root.replaceChildren(...["youtube"].map((p) => section(p, platforms[p], accounts.filter((a) => a.platform === p), settings)));
     refreshBadges();
   }
 

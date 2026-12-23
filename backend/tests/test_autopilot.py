@@ -138,7 +138,7 @@ def test_tick_runs_each_channel_without_review(app_env, wide_video, monkeypatch)
     made = db.all("SELECT * FROM topics WHERE status='made' ORDER BY account_id")
     assert [m["account_id"] for m in made] == [a1, a2], db.all("SELECT account_id, status, note FROM topics")
     assert not db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=?", (a3,))  # no niche: left alone
-    for m, want in zip(made, ([a1], [a2, tt])):
+    for m, want in zip(made, ([a1], [a2])):  # no TikTok/Instagram cross-posting any more
         clip = db.one("SELECT * FROM clips WHERE id=?", (m["clip_id"],))
         assert clip["status"] == "approved" and sorted(clip["account_ids"]) == sorted(want)
         assert db.scalar("SELECT account_id FROM posts WHERE clip_id=? AND platform='youtube'", (clip["id"],)) == want[0]

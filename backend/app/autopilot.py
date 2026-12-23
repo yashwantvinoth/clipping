@@ -145,10 +145,8 @@ def channel_ids() -> list[int]:
 
 
 def post_to(aid: int) -> list[int]:
-    """The channel itself plus any extra accounts it cross-posts to."""
-    have = {a["id"] for a in db.all("SELECT id FROM accounts")}
-    extra = [int(x) for x in cfg(aid)["also_post"] if str(x).isdigit() and int(x) in have and int(x) != aid]
-    return [aid, *extra]
+    """Where a channel's videos go: the channel itself (TikTok / Instagram cross-posting was removed in v2.9.0)."""
+    return [aid]
 
 
 def migrate_legacy() -> None:

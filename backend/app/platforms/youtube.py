@@ -7,8 +7,10 @@ from urllib.parse import urlencode
 from .. import settings
 from .base import PlatformError, clean_title, client, expect
 
+# "youtube" (manage your videos) is needed to delete videos ZofaxClipping posted; it also covers uploading.
+MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube"
 SCOPES = ("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
-          "https://www.googleapis.com/auth/yt-analytics.readonly")
+          f"https://www.googleapis.com/auth/yt-analytics.readonly {MANAGE_SCOPE}")
 API = "https://www.googleapis.com/youtube/v3"
 
 
@@ -40,7 +42,8 @@ def exchange(code: str, redirect_uri: str) -> dict:
         raise PlatformError("Google didn't return a refresh token. Remove ZofaxClipping's access at "
                             "myaccount.google.com/permissions and link again.", retry=False)
     acct = {"access_token": t["access_token"], "refresh_token": t["refresh_token"],
-            "expires_at": time.time() + t.get("expires_in", 3600)}
+            "expires_at": time.time() + t.get("expires_in", 3600),
+            "data": {"can_delete": MANAGE_SCOPE in (t.get("scope") or "").split()}}
     acct.update(profile(acct))
     return acct
 
@@ -66,6 +69,18 @@ def profile(account: dict) -> dict:
     return {"remote_id": ch["id"], "name": sn.get("title"), "handle": sn.get("customUrl"),
             "avatar": (sn.get("thumbnails", {}).get("default") or {}).get("url"),
             "followers": int(st.get("subscriberCount", 0) or 0)}
+
+
+def delete_video(account: dict, video_id: str) -> bool:
+    """Delete one of the channel's videos. False if it was already gone."""
+    with client() as c:
+        r = c.delete(f"{API}/videos", params={"id": video_id}, headers=_h(account))
+    if r.status_code == 404:
+        return False
+    if r.status_code in (200, 204):
+        return True
+    expect(r, "Deleting the YouTube video")
+    return True
 
 
 def upload(account: dict, video: Path, title: str, caption: str) -> dict:

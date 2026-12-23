@@ -1,5 +1,5 @@
-import { auth, get, post, put } from "../api.js";
-import { badge, copy, field, h, toast, toggle } from "../ui.js";
+import { auth, get, openExternal, post, put } from "../api.js";
+import { badge, closeModal, copy, field, h, modal, toast, toggle } from "../ui.js";
 
 const GB = (b) => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
 
@@ -44,7 +44,7 @@ export async function render(root, params) {
         h("li", {}, "It prints an address like https://your-pc.tail1234.ts.net. Paste it below and save."),
         h("li", {}, "On your iPhone, open that address in Safari, tap Share → Add to Home Screen.")),
       field("Public address", text("public_url", { placeholder: "https://your-pc.tail1234.ts.net", inputmode: "url" }),
-        "Also used as the sign-in return address for TikTok and Instagram."),
+        "Lets your iPhone reach ZofaxClipping from anywhere."),
       s.public_url ? h("div", { class: "row" }, h("code", { class: "code grow" }, s.public_url), h("button", { class: "ghost sm", onclick: () => copy(s.public_url) }, "Copy")) : null),
 
     h("section", { class: "card stack" }, h("h2", {}, "Posting schedule"),
@@ -54,18 +54,14 @@ export async function render(root, params) {
         h("span", { class: "grow" }, badge(a.platform), " ", a.name),
         h("span", { class: "mono" }, a.hours.map(hourLabel).join(" · ")),
         h("span", { class: "tag" + (a.source === "learned" ? " tag-you" : "") }, a.source === "learned" ? "Learned" : "Typical")))) : null,
-      toggle(!!s.tiktok_min_60, set("tiktok_min_60"), "When auto-posting, only send clips of 1 minute or more to TikTok"),
-      h("p", { class: "hint" }, "TikTok's Creator Rewards only pays for videos over 1 minute. Shorter clips still go to YouTube and Instagram."),
       h("p", { class: "muted small" }, "With smart schedule off, approved clips are spread out within these hours:"),
       h("div", { class: "grid-2" },
         field("Minutes between posts (per account)", num("posting_gap_minutes", { min: 0, max: 1440 })),
         field("Default hashtags", text("default_hashtags")),
         field("Post from", hours("posting_start_hour")),
         field("Post until", hours("posting_end_hour"))),
-      h("div", { class: "grid-3" },
-        field("YouTube posts / day", num("daily_cap_youtube", { min: 0, max: 50 }), "Free API limit is about 6"),
-        field("TikTok posts / day", num("daily_cap_tiktok", { min: 0, max: 50 })),
-        field("Instagram posts / day", num("daily_cap_instagram", { min: 0, max: 50 }), "Instagram allows 50"))),
+      h("div", { class: "grid-2" },
+        field("YouTube posts / day (per channel)", num("daily_cap_youtube", { min: 0, max: 50 }), "Free API limit is about 6. Channels with their own posting times use those instead."))),
 
     h("section", { class: "card stack" }, h("h2", {}, "Posting"),
       toggle(!!s.automation_enabled, async (v) => { await post("/api/automation", { enabled: v }); toast(v ? "Posting on" : "Posting paused"); }, "Post scheduled videos (master switch)"),
@@ -214,6 +210,10 @@ export async function render(root, params) {
     h("p", { class: "muted small" }, `ZofaxClipping version ${window.ZOFAX_VERSION || "?"}`),
     h("button", { class: "ghost", onclick: () => { auth.clear(); location.reload(); } }, "Sign out on this device")));
 
+  const wipeBox = h("section", { class: "card stack danger-zone", id: "wipe" });
+  sections.push(wipeBox);
+  drawWipe(wipeBox);
+
   root.replaceChildren(...sections, bar);
   if (params.get("section")) setTimeout(() => document.getElementById(params.get("section"))?.scrollIntoView({ behavior: "smooth" }), 100);
 
@@ -226,4 +226,81 @@ export async function render(root, params) {
       bar.hidden = true; toast("Saved");
     } catch (e) { toast(e.message); saveBtn.disabled = false; }
   }
+}
+
+// ---------------------------------------------------------------- delete everything
+
+async function drawWipe(box) {
+  const w = await get("/api/wipe");
+  const st = w.state;
+  const ytVideos = w.youtube.reduce((n, c) => n + c.videos, 0);
+  const needRelink = w.youtube.filter((c) => c.videos && !c.can_delete);
+  const kids = [h("h2", {}, "Delete everything"),
+    h("p", { class: "muted small" }, "Deletes every video ZofaxClipping posted to your YouTube channels, and every clip, video, topic and "
+      + "stat saved in the app, and unlinks any TikTok/Instagram accounts. Your YouTube channels, niches, posting times and settings stay. Every channel's autopilot is switched off. This can't be undone.")];
+  if (st.running) {
+    kids.push(h("p", {}, h("b", {}, st.step), st.total ? ` ${st.done} of ${st.total}` : ""),
+      h("div", { class: "progress" }, h("div", { class: "progress-fill", style: { width: `${st.total ? (st.done / st.total) * 100 : 10}%` } })));
+    box.replaceChildren(...kids);
+    setTimeout(() => box.isConnected && drawWipe(box), 1500);
+    return;
+  }
+  kids.push(h("ul", { class: "list small" },
+    w.youtube.map((c) => h("li", { class: "list-row" }, badge("youtube"), h("span", { class: "grow" }, c.name),
+      h("span", {}, `${c.videos} posted video${c.videos === 1 ? "" : "s"}`),
+      c.videos && !c.can_delete ? h("button", { class: "ghost sm", onclick: () => relink() }, "Re-link to allow deleting") : null)),
+    h("li", { class: "list-row" }, h("span", { class: "grow" }, "On this PC"),
+      h("span", {}, `${w.clips} clips · ${w.jobs} videos/jobs · ${w.topics} topics · ${w.scheduled} scheduled`))));
+  if (needRelink.length) {
+    kids.push(h("p", { class: "small warn-text" }, "ZofaxClipping was only allowed to upload, not to delete. Re-link "
+      + needRelink.map((c) => c.name).join(", ") + ": tap the button, pick that same channel at Google, and allow “Manage your YouTube videos”."));
+  }
+  if (w.manual.length) kids.push(manualList(w.manual, "TikTok and Instagram don't let apps delete posts. Delete these yourself in the app (open each one → ⋯ → Delete):"));
+  if (w.report) {
+    const r = w.report;
+    kids.push(h("details", { class: "small" }, h("summary", {}, `Last time (${new Date(r.at * 1000).toLocaleString()}): deleted ${r.youtube_deleted.length} YouTube videos`
+        + (r.youtube_failed.length ? `, ${r.youtube_failed.length} failed` : "")),
+      r.youtube_failed.length ? h("ul", { class: "list" }, r.youtube_failed.map((p) => h("li", {}, h("a", { class: "link", href: p.url, target: "_blank", rel: "noopener" }, p.title || p.url), " ", h("span", { class: "error" }, p.error)))) : null,
+      r.manual.length ? manualList(r.manual, "Still to delete by hand on TikTok / Instagram:") : null));
+  }
+  kids.push(h("div", { class: "row end" }, h("button", { class: "danger", onclick: () => confirmWipe(ytVideos, needRelink.length) }, "Delete everything…")));
+  box.replaceChildren(...kids);
+
+  async function relink() {
+    try {
+      const { url } = await post("/api/oauth/youtube/start");
+      openExternal(url);
+      modal(h("div", { class: "stack" }, h("h2", {}, "Re-link the channel"),
+        h("p", { class: "muted" }, "On Google's page, pick the same channel and allow everything it asks, including managing your videos."),
+        h("button", { class: "primary", onclick: () => { closeModal(); drawWipe(box); } }, "I'm done")));
+    } catch (e) { toast(e.message); }
+  }
+
+  function confirmWipe(n, blocked) {
+    const typed = h("input", { class: "input", placeholder: "Type DELETE", autocomplete: "off" });
+    const yt = h("input", { type: "checkbox", checked: n > 0 && !blocked });
+    const err = h("p", { class: "error", hidden: true });
+    const go = h("button", { class: "danger", onclick: async () => {
+      go.disabled = true;
+      try {
+        await post("/api/wipe", { confirm: typed.value, delete_youtube: yt.checked });
+        closeModal(); toast("Deleting…"); drawWipe(box);
+      } catch (e) { err.textContent = e.message; err.hidden = false; go.disabled = false; }
+    } }, "Delete everything");
+    modal(h("div", { class: "stack" }, h("h2", {}, "Delete everything?"),
+      h("p", {}, "This deletes all clips, videos, topics and stats in ZofaxClipping and switches every autopilot off."),
+      n ? h("label", { class: "row" }, yt, h("span", {}, `Also delete the ${n} video${n === 1 ? "" : "s"} it posted on YouTube (online, permanently)`)) : null,
+      blocked ? h("p", { class: "small warn-text" }, "Some channels need re-linking before their videos can be deleted. Untick the box to skip YouTube, or re-link first.") : null,
+      h("p", { class: "muted small" }, "Can't be undone. Type DELETE to confirm."), typed, err,
+      h("div", { class: "row end" }, h("button", { class: "ghost", onclick: closeModal }, "Cancel"), go)));
+    typed.focus();
+  }
+}
+
+function manualList(items, label) {
+  return h("div", { class: "stack" }, h("p", { class: "small" }, label),
+    h("ul", { class: "list small" }, items.map((p) => h("li", { class: "list-row" }, badge(p.platform),
+      h("a", { class: "link grow ellipsis", href: p.url, target: "_blank", rel: "noopener" }, p.title || p.url),
+      h("span", { class: "muted" }, p.account_name || "")))),
+    h("div", { class: "row" }, h("button", { class: "ghost sm", onclick: () => copy(items.map((p) => p.url).join("\n")) }, "Copy all links")));
 }
