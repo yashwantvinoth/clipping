@@ -1,5 +1,6 @@
 import { del, get, openExternal, patch, post, put } from "../api.js";
 import { refreshBadges } from "../app.js";
+import { connectYouTube, listChannels, nichePicker } from "../channels.js";
 import { PLATFORM, avatar, closeModal, confirmBox, copy, field, h, modal, num, seg, toast } from "../ui.js";
 
 const KEYS = {
@@ -14,20 +15,26 @@ const NOTES = {
 };
 
 export async function render(root) {
+  let channelMeta = { channels: [], niches: {}, themes: [] };
   async function draw() {
-    const [accounts, platforms, settings] = await Promise.all([get("/api/accounts"), get("/api/platforms"), get("/api/settings")]);
+    const [accounts, platforms, settings, meta] = await Promise.all([get("/api/accounts"), get("/api/platforms"), get("/api/settings"), listChannels()]);
+    channelMeta = meta;
     root.replaceChildren(...Object.keys(PLATFORM).filter((p) => p !== "twitch").map((p) => section(p, platforms[p], accounts.filter((a) => a.platform === p), settings)));
     refreshBadges();
   }
 
   function section(p, info, accts, settings) {
-    const link = h("button", { class: "primary-sm", onclick: () => start(p, info) }, accts.length ? "+ Link another" : "Link account");
+    const link = p === "youtube"
+      ? h("button", { class: "primary-sm", onclick: () => connectYouTube(() => draw()) }, accts.length ? "+ Connect another channel" : "Connect a channel")
+      : h("button", { class: "primary-sm", onclick: () => start(p, info) }, accts.length ? "+ Link another" : "Link account");
     return h("section", { class: "card" },
       h("div", { class: "card-head" }, h("h2", {}, h("span", { class: `pdot p-${p}` }), PLATFORM[p].name),
         info.configured ? link : h("button", { class: "ghost sm", onclick: () => setup(p, info, settings) }, "Set up")),
       !info.configured ? h("p", { class: "muted small" }, `To post to ${PLATFORM[p].name}, first add your free developer app keys. Tap Set up for step-by-step help.`) : null,
       accts.length ? h("ul", { class: "list" }, accts.map((a) => row(a))) : info.configured ? h("p", { class: "muted small" }, "No accounts linked yet.") : null,
       info.configured ? h("div", { class: "row" }, h("button", { class: "link sm", onclick: () => setup(p, info, settings) }, "Developer app settings")) : null,
+      p === "youtube" && info.configured ? h("p", { class: "hint" }, "Connect as many channels as you like: on different Google accounts, or several channels (brand accounts) on the same one. "
+        + "Google asks which channel each time you connect.") : null,
       h("p", { class: "hint" }, NOTES[p]));
   }
 
@@ -36,6 +43,7 @@ export async function render(root) {
       h("div", { class: "grow" }, h("b", {}, a.name, a.handle ? h("span", { class: "muted" }, " " + a.handle) : null),
         h("div", { class: "muted small" }, `${num(a.followers)} followers · ${num(a.posts)} posts · ${num(a.views)} views`),
         a.status === "reauth" ? h("div", { class: "small error" }, "Needs re-linking: " + (a.error || "access expired")) : null,
+        a.platform === "youtube" ? nicheLine(a) : null,
         a.private_posts ? h("div", { class: "small warn-text" }, `${a.private_posts} post${a.private_posts > 1 ? "s" : ""} went up private (app not approved yet)`) : null)];
     const actions = h("div", { class: "row wrap" });
     if (a.platform === "tiktok") {
@@ -50,6 +58,14 @@ export async function render(root) {
         if (await confirmBox(`Unlink ${a.name}? Scheduled posts to it are cancelled. Already-posted clips stay up.`, "Unlink", true)) { await del(`/api/accounts/${a.id}`); draw(); }
       } }, "Unlink"));
     return h("li", { class: "account-row" }, h("div", { class: "row grow-row" }, ...kids), actions);
+  }
+
+  function nicheLine(a) {
+    const ch = channelMeta.channels.find((c) => c.id === a.id);
+    if (!ch) return null;
+    return h("div", { class: "small" }, ch.niche
+      ? [h("span", { class: "pill" }, ch.niche_name), " ", ch.theme, " · ", h("a", { class: "link", href: `#home?channel=${a.id}` }, ch.enabled ? "Autopilot on →" : "Autopilot off →")]
+      : h("button", { class: "link sm warn-text", onclick: () => nichePicker(ch, channelMeta, () => draw()) }, "Choose this channel's niche →"));
   }
 
   function igTokenBox() {

@@ -155,8 +155,10 @@ def overview():
                    and j["created"] > time.time() - 3 * 86400][:5]
     o["unread_notifications"] = db.scalar("SELECT COUNT(*) FROM notifications WHERE read=0")
     from . import autopilot
-    o["autopilot_on"] = autopilot.cfg()["enabled"]
-    o["setup_left"] = autopilot.setup_view()["left"]
+    chans = autopilot.channels()
+    o["autopilot_on"] = any(c["enabled"] for c in chans)
+    o["setup_left"] = sum(c["setup_left"] for c in chans if c["niche"])
+    o["channels_need_niche"] = sum(1 for c in chans if not c["niche"])
     return o
 
 
@@ -417,13 +419,14 @@ def delete_job(job_id: str):
 # ---------------------------------------------------------------- ranking-channel autopilot
 
 class AutopilotIn(BaseModel):
+    niche: str | None = None
+    theme: str | None = Field(None, max_length=80)
     enabled: bool | None = None
     review: bool | None = None
-    niche: str | None = Field(None, max_length=80)
     per_day: int | None = Field(None, ge=1, le=10)
     clips: int | None = Field(None, ge=4, le=6)
     clip_seconds: float | None = Field(None, ge=3, le=20)
-    account_ids: list[int] | None = None
+    also_post: list[int] | None = None
     hashtags: str | None = Field(None, max_length=300)
 
 
@@ -441,108 +444,131 @@ class TopicPatch(BaseModel):
     query: str | None = Field(None, max_length=120)
 
 
-def _autopilot_view() -> dict:
+def _ap():
     from . import autopilot
-    o = autopilot.overview()
+    return autopilot
+
+
+def _channel_or_404(aid: int) -> None:
+    try:
+        _ap()._account(aid)
+    except _ap().NotAChannel as e:
+        raise HTTPException(404, str(e)) from e
+
+
+def _channel_view(aid: int) -> dict:
+    _channel_or_404(aid)
+    o = _ap().overview(aid)
     o["making"] = [public_job(j) for j in o["making"]]
     o["failed"] = [public_job(j) for j in jobs.list_jobs() if j["status"] == "error"
-                   and (j.get("options") or {}).get("topic_id") and j["created"] > time.time() - 3 * 86400][:5]
+                   and (j.get("options") or {}).get("topic_id")
+                   and db.scalar("SELECT account_id FROM topics WHERE id=?", (j["options"]["topic_id"],)) == aid
+                   and j["created"] > time.time() - 3 * 86400][:5]
     o["clipping_paused"] = jobs.all_paused()
-    o["upcoming"] = _posts("p.status IN ('scheduled','posting','processing')", (), "p.scheduled_at ASC", 5)
+    o["upcoming"] = _posts("p.status IN ('scheduled','posting','processing') AND p.account_id=?", (aid,), "p.scheduled_at ASC", 5)
     return o
 
 
 @app.get("/api/autopilot", dependencies=auth)
-def autopilot_get():
-    return _autopilot_view()
+def autopilot_channels():
+    """Every connected YouTube channel with its niche and autopilot state."""
+    ap = _ap()
+    return {"channels": ap.channels(), "niches": ap.NICHES, "themes": ap.THEMES,
+            "clipping_paused": jobs.all_paused(), "youtube_ready": platform("youtube").configured()}
 
 
-@app.put("/api/autopilot", dependencies=auth)
-def autopilot_put(body: AutopilotIn):
-    from . import autopilot
-    vals = {f"ap_{k}": v for k, v in body.model_dump(exclude_none=True).items()}
-    if body.enabled:
-        if not autopilot.account_ids() and not body.account_ids:
-            raise ValueError("Connect your YouTube channel first (Accounts), then turn the autopilot on.")
-        if not (body.niche or autopilot.cfg()["niche"]):
-            raise ValueError("Pick your niche first, so the autopilot knows what to make.")
-    if "ap_account_ids" in vals:
-        vals["ap_account_ids"] = [str(i) for i in vals["ap_account_ids"]]
-    before = autopilot.cfg()
-    settings.set_many(vals)
-    after = autopilot.cfg()
+@app.get("/api/autopilot/{aid}", dependencies=auth)
+def autopilot_get(aid: int):
+    return _channel_view(aid)
+
+
+@app.put("/api/autopilot/{aid}", dependencies=auth)
+def autopilot_put(aid: int, body: AutopilotIn):
+    _channel_or_404(aid)
+    ap = _ap()
+    vals = body.model_dump(exclude_none=True)
+    before = ap.cfg(aid)
+    if vals.get("enabled") and not (vals.get("niche") or before["niche"]):
+        raise ValueError("Choose this channel's niche first.")
+    if vals.get("enabled") and not (vals.get("theme") or before["theme"]).strip():
+        raise ValueError("Say what this channel ranks first, so the autopilot knows what to make.")
+    if "theme" in vals:
+        vals["theme"] = vals["theme"].strip()
+    after = ap.save_cfg(aid, vals)
+    name = db.scalar("SELECT name FROM accounts WHERE id=?", (aid,))
+    ref = f"account:{aid}"
+    if before["niche"] != after["niche"]:
+        db.log(f"Set {name}'s niche to {ap.NICHES[after['niche']]['name']}.", kind="automation", actor="you", ref=ref)
+    if before["theme"] != after["theme"] and after["theme"]:
+        db.log(f"{name} now ranks “{after['theme']}”.", kind="automation", actor="you", ref=ref)
     if before["enabled"] != after["enabled"]:
-        db.log("Turned the autopilot on." if after["enabled"] else "Turned the autopilot off.", kind="automation", actor="you")
+        db.log(f"Turned the autopilot {'on' if after['enabled'] else 'off'} for {name}.", kind="automation", actor="you", ref=ref)
         if after["enabled"]:
-            threading.Thread(target=autopilot.tick, daemon=True).start()
+            threading.Thread(target=ap.tick, daemon=True).start()
     if before["review"] != after["review"]:
-        db.log("Videos are now checked in Review before posting." if after["review"]
-               else "Videos now post automatically (no review).", kind="automation", actor="you")
-    if before["niche"] != after["niche"] and after["niche"]:
-        db.log(f"Set the niche to “{after['niche']}”.", kind="automation", actor="you")
-    return _autopilot_view()
+        db.log(f"{name}: videos are now {'checked in Review before posting' if after['review'] else 'posted automatically'}.",
+               kind="automation", actor="you", ref=ref)
+    return _channel_view(aid)
 
 
-@app.get("/api/autopilot/setup", dependencies=auth)
-def autopilot_setup():
-    from . import autopilot
-    return autopilot.setup_view()
+@app.get("/api/autopilot/{aid}/setup", dependencies=auth)
+def autopilot_setup(aid: int):
+    _channel_or_404(aid)
+    return _ap().setup_view(aid)
 
 
-@app.put("/api/autopilot/setup", dependencies=auth)
-def autopilot_setup_put(body: dict = Body(...)):
-    from . import autopilot
-    return autopilot.save_setup(body)
+@app.put("/api/autopilot/{aid}/setup", dependencies=auth)
+def autopilot_setup_put(aid: int, body: dict = Body(...)):
+    _channel_or_404(aid)
+    return _ap().save_setup(aid, body)
 
 
-@app.get("/api/autopilot/brand", dependencies=auth)
-def autopilot_brand(name: str = "", email: str = ""):
-    from . import autopilot
-    return autopilot.brand_kit(autopilot.cfg()["niche"], name[:80], email[:120])
+@app.get("/api/autopilot/{aid}/brand", dependencies=auth)
+def autopilot_brand(aid: int, name: str = "", email: str = ""):
+    _channel_or_404(aid)
+    return _ap().brand_kit(_ap().cfg(aid)["theme"], name[:80], email[:120])
 
 
-@app.post("/api/autopilot/topics", dependencies=auth)
-def add_topic(body: TopicIn):
-    from . import autopilot
-    t = autopilot.add_topic(body.title, body.highlight, body.query, body.links, origin="you")
-    db.log(f"Added the topic “{t['title_line']}”.", kind="automation", actor="you")
+@app.post("/api/autopilot/{aid}/topics", dependencies=auth)
+def add_topic(aid: int, body: TopicIn):
+    _channel_or_404(aid)
+    t = _ap().add_topic(aid, body.title, body.highlight, body.query, body.links, origin="you")
+    db.log(f"Added the topic “{t['title_line']}”.", kind="automation", actor="you", ref=f"account:{aid}")
     return t
 
 
-@app.post("/api/autopilot/topics/generate", dependencies=auth)
-def generate_topics():
-    from . import autopilot
-    made = autopilot.generate_topics(8)
+@app.post("/api/autopilot/{aid}/topics/generate", dependencies=auth)
+def generate_topics(aid: int):
+    _channel_or_404(aid)
+    made = _ap().generate_topics(aid, 8)
     if not made:
-        raise ValueError("Couldn't come up with new topics. Set your niche, or add your own topic.")
+        raise ValueError("Couldn't come up with new topics. Add your own topic instead.")
     return {"added": len(made), "topics": made}
 
 
 @app.patch("/api/autopilot/topics/{tid}", dependencies=auth)
 def edit_topic(tid: int, body: TopicPatch):
-    from . import autopilot
-    return autopilot.edit_topic(tid, **body.model_dump(exclude_none=True))
+    return _ap().edit_topic(tid, **body.model_dump(exclude_none=True))
 
 
 @app.delete("/api/autopilot/topics/{tid}", dependencies=auth)
 def delete_topic(tid: int):
-    from . import autopilot
-    autopilot.delete_topic(tid)
+    _ap().delete_topic(tid)
     return {"ok": True}
 
 
 @app.post("/api/autopilot/topics/{tid}/make", dependencies=auth)
 def make_topic(tid: int):
-    from . import autopilot
-    if not autopilot.account_ids():
-        raise ValueError("Connect your YouTube channel first (Accounts).")
-    return public_job(autopilot.start_topic(tid, actor="you"))
+    ap = _ap()
+    t = ap.get_topic(tid)
+    if not ap.cfg(t["account_id"])["niche"]:
+        raise ValueError("Choose this channel's niche first.")
+    return public_job(ap.start_topic(tid, actor="you"))
 
 
-@app.get("/api/autopilot/performance", dependencies=auth)
-def autopilot_performance():
-    from . import autopilot
-    return autopilot.performance()
+@app.get("/api/performance", dependencies=auth)
+def autopilot_performance(channel: int | None = None):
+    return _ap().performance(channel)
 
 
 @app.post("/api/posts/{post_id}/swipe", dependencies=auth)
@@ -951,17 +977,17 @@ def oauth_start(name: str):
     return {"url": mod.auth_url(state, redirect_uri(name))}
 
 
-def _page(title: str, msg: str, ok: bool) -> HTMLResponse:
+def _page(title: str, msg: str, ok: bool, back: str = "/#accounts") -> HTMLResponse:
     color = "#2fbf71" if ok else "#ff6b6b"
     return HTMLResponse(f"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title>
 <body style="font-family:system-ui;background:#000;color:#f3f3f7;display:grid;place-items:center;min-height:90vh;margin:0;padding:16px">
 <div style="max-width:420px;text-align:center"><div style="font-size:48px;color:{color}">{'✓' if ok else '!'}</div>
 <h2>{html.escape(title)}</h2><p style="color:#9a9aab">{html.escape(msg)}</p>
-<p><a href="/#accounts" style="color:#ff8a1f">Back to ZofaxClipping</a></p></div>
+<p><a href="{html.escape(back)}" style="color:#ff8a1f">Back to ZofaxClipping</a></p></div>
 <script>
 // Replace this page in the history so a refresh can't re-send the sign-in (which showed "Link expired").
-if ({'true' if ok else 'false'}) setTimeout(()=>{{try{{window.close()}}catch(e){{}} location.replace('/#accounts')}}, 1500);
+if ({'true' if ok else 'false'}) setTimeout(()=>{{try{{window.close()}}catch(e){{}} location.replace({json.dumps(back)})}}, 1500);
 </script>""",
                         status_code=200 if ok else 400)
 
@@ -986,11 +1012,15 @@ def oauth_callback(name: str, state: str = "", code: str = "", error: str = "", 
     existing = db.one("SELECT * FROM accounts WHERE platform=? AND remote_id=?", (name, acct["remote_id"]))
     if existing:
         db.update("accounts", existing["id"], status="ok", error=None, **acct)
+        aid = existing["id"]
     else:
-        db.insert("accounts", platform=name, data=data, status="ok", created=time.time(), **acct)
+        aid = db.insert("accounts", platform=name, data=data, status="ok", created=time.time(), **acct)
     db.log(f"{'Re-linked' if existing else 'Linked'} {db.pname(name)} account {acct.get('name')}"
            f"{' (' + format(acct['followers'], ',') + ' followers)' if acct.get('followers') is not None else ''}.",
            kind="account", actor="you", platform=name)
+    if name == "youtube":  # next: choose the channel's niche
+        return _page("Account linked", f"{acct.get('name')} is connected. Next, choose its niche in ZofaxClipping.", True,
+                     back=f"/#home?channel={aid}")
     return _page("Account linked", f"{acct.get('name')} is connected. You can close this page.", True)
 
 
@@ -1059,6 +1089,8 @@ def delete_account(aid: int):
            f"{f' and cancelled {n} scheduled posts' if n else ''}.", kind="account", actor="you",
            platform=a.get("platform"), ref=f"account:{aid}")
     db.execute("DELETE FROM posts WHERE account_id=? AND status='scheduled'", (aid,))
+    if a.get("platform") == "youtube":
+        _ap().on_channel_removed(aid)
     db.execute("DELETE FROM accounts WHERE id=?", (aid,))
     return {"ok": True}
 

@@ -1,15 +1,19 @@
-"""Autopilot for a "ranking" Shorts channel.
+"""Autopilot for YouTube Shorts channels. Each connected YouTube channel runs on its own, in one niche.
 
-The method: pick a ranking topic ("Ranking funniest instant regret moments"), find 4-6 viral short clips about it,
-put them in a countdown with a two-line title that has its key words in colour, and post one or more a day.
-Then watch two numbers: average view duration (aim for 100%+ of the video's length) and swipe-away rate
-(aim for 20% or less).
+Niches (see NICHES) are content systems. Only one exists so far:
 
-Flow for one topic:
+* ranking: pick a topic ("Ranking funniest instant regret moments"), find 4-6 viral short clips about it, put them
+  in a countdown with a two-line title that has its key words in colour, and post one or more a day. Then watch two
+  numbers: average view duration (aim for 100%+ of the video's length) and swipe-away rate (aim for 20% or less).
+
+Flow for one topic of one channel:
   1. a "gather" job (options.kind == "ap_gather") searches YouTube Shorts (or uses links you gave it), downloads
      the most-viewed clips, and picks the loudest few seconds of each;
   2. when it's done, a ranking job renders the video (ranking.run_job);
-  3. the video goes to Review ("check videos before posting" on) or straight onto the posting schedule.
+  3. the video goes to Review ("check videos before posting" on) or straight onto that channel's posting schedule.
+
+Each channel's settings live in the ap_channels table (account_id -> config JSON), not in accounts.data, so the
+background profile refresh can never overwrite them.
 """
 import json
 import random
@@ -26,7 +30,20 @@ MIN_CLIPS, MAX_CLIPS = 4, 6
 SEARCH_RESULTS = 30
 MAX_SOURCE_SECONDS = 180
 
-NICHES = ["Instant regret moments", "Satisfying videos", "Cute cats", "Funny dogs", "Sports fails", "Insane saves",
+# Content systems a channel can run. Add new niches here (and their video maker) later.
+NICHES = {
+    "ranking": {
+        "name": "Ranking videos",
+        "about": "Count down 4 to 6 viral clips about one topic, under a two-line title with its key words in colour "
+                 "(“Ranking funniest instant regret moments”). One of the most viral formats on Shorts.",
+        "example": "Ranking cutest cats in history",
+        "theme_label": "What does this channel rank?",
+    },
+}
+DEFAULT_NICHE = "ranking"
+
+# Subjects a ranking channel can be about (suggestions; any text works).
+THEMES = ["Instant regret moments", "Satisfying videos", "Cute cats", "Funny dogs", "Sports fails", "Insane saves",
           "Gaming clutches", "Unexpected moments", "Luckiest people", "Kids being funny", "Wildlife encounters",
           "Street food", "Pranks gone wrong", "Talent shows"]
 
@@ -41,71 +58,131 @@ TIPS = {
              "If it's high, use a stronger topic, a clearer two-line title, and open with a clip that got millions of views.",
 }
 
-
-# ---------------------------------------------------------------- settings / setup state
-
-def cfg() -> dict:
-    ids = [int(x) for x in (settings.get("ap_account_ids") or []) if str(x).isdigit()]
-    return {
-        "enabled": bool(settings.get("ap_enabled")),
-        "review": bool(settings.get("ap_review")),
-        "niche": settings.get("ap_niche") or "",
-        "per_day": int(settings.get("ap_per_day") or 1),
-        "clips": min(max(int(settings.get("ap_clips") or 5), MIN_CLIPS), MAX_CLIPS),
-        "clip_seconds": float(settings.get("ap_clip_seconds") or 7),
-        "account_ids": ids,
-        "hashtags": settings.get("ap_hashtags") or "",
-    }
-
-
-def account_ids() -> list[int]:
-    """Accounts the autopilot posts to: the ones picked, or every linked YouTube channel."""
-    ids = cfg()["account_ids"]
-    have = {a["id"] for a in db.all("SELECT id FROM accounts")}
-    ids = [i for i in ids if i in have]
-    return ids or [a["id"] for a in db.all("SELECT id FROM accounts WHERE platform='youtube' ORDER BY id")]
+DEFAULT_CFG = {
+    "niche": None,          # key of NICHES, chosen when the channel is connected
+    "theme": "",            # what the channel ranks, e.g. "Cute cats"
+    "enabled": False,
+    "review": True,         # check each video in Review before it's posted
+    "per_day": 2,
+    "clips": 5,
+    "clip_seconds": 7.0,
+    "also_post": [],        # other accounts (TikTok / Instagram) that get the same videos
+    "hashtags": "#shorts #ranking #viral",
+    "setup": {},
+}
+SETUP_KEYS = {"niche", "channel", "warmup1", "warmup2", "eligibility", "intermediate", "brand", "description", "start"}
+REQUIRED = ["niche", "channel", "warmup1", "warmup2", "eligibility", "brand", "description"]
 
 
-def setup_state() -> dict:
+class NotAChannel(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------- channels & their settings
+
+def _account(aid: int) -> dict:
+    a = db.one("SELECT * FROM accounts WHERE id=?", (aid,))
+    if not a or a["platform"] != "youtube":
+        raise NotAChannel("That YouTube channel isn't connected.")
+    return a
+
+
+def cfg(aid: int) -> dict:
+    raw = db.scalar("SELECT config FROM ap_channels WHERE account_id=?", (aid,))
     try:
-        st = json.loads(settings.get("ap_setup") or "{}")
+        stored = json.loads(raw) if raw else {}
     except ValueError:
-        st = {}
-    st.setdefault("done", {})
-    st.setdefault("channel", None)  # "aged" | "new"
-    return st
+        stored = {}
+    c = {**DEFAULT_CFG, **{k: v for k, v in stored.items() if k in DEFAULT_CFG}}
+    c["clips"] = min(max(int(c["clips"] or 5), MIN_CLIPS), MAX_CLIPS)
+    c["per_day"] = min(max(int(c["per_day"] or 1), 1), 10)
+    c["clip_seconds"] = float(c["clip_seconds"] or 7)
+    c["setup"] = {"done": {}, "channel": None, "brand_name": "", "email": "", **(c["setup"] or {})}
+    if c["niche"] not in NICHES:
+        c["niche"] = None
+    return c
 
 
-SETUP_KEYS = {"niche", "channel", "warmup1", "warmup2", "eligibility", "intermediate", "brand", "description",
-              "connect", "start"}
+def save_cfg(aid: int, changes: dict) -> dict:
+    _account(aid)
+    c = cfg(aid)
+    for k, v in changes.items():
+        if k in DEFAULT_CFG and k != "setup":
+            c[k] = v
+    if "niche" in changes and changes["niche"] not in NICHES:
+        raise ValueError("Pick a niche from the list.")
+    if "setup" in changes:
+        c["setup"] = changes["setup"]
+    db.execute("INSERT INTO ap_channels(account_id, config, created) VALUES(?,?,?) "
+               "ON CONFLICT(account_id) DO UPDATE SET config=excluded.config", (aid, json.dumps(c), time.time()))
+    return cfg(aid)
 
 
-def save_setup(changes: dict) -> dict:
-    st = setup_state()
-    if changes.get("channel") in ("aged", "new", None):
-        st["channel"] = changes.get("channel", st["channel"])
+def channel_ids() -> list[int]:
+    return [a["id"] for a in db.all("SELECT id FROM accounts WHERE platform='youtube' ORDER BY id")]
+
+
+def post_to(aid: int) -> list[int]:
+    """The channel itself plus any extra accounts it cross-posts to."""
+    have = {a["id"] for a in db.all("SELECT id FROM accounts")}
+    extra = [int(x) for x in cfg(aid)["also_post"] if str(x).isdigit() and int(x) in have and int(x) != aid]
+    return [aid, *extra]
+
+
+def migrate_legacy() -> None:
+    """v2.6.0 had one global autopilot in settings: move it onto the first YouTube channel (once)."""
+    if settings.get("ap_migrated"):
+        return
+    ids = channel_ids()
+    if not ids:
+        return  # wait until a channel is connected
+    aid = ids[0]
+    old_theme = settings.get("ap_niche") or ""
+    try:
+        old_setup = json.loads(settings.get("ap_setup") or "{}")
+    except ValueError:
+        old_setup = {}
+    if (old_theme or old_setup or settings.get("ap_enabled")) and not db.scalar(
+            "SELECT 1 FROM ap_channels WHERE account_id=?", (aid,)):
+        also = [int(x) for x in (settings.get("ap_account_ids") or []) if str(x).isdigit() and int(x) != aid]
+        save_cfg(aid, {"niche": DEFAULT_NICHE, "theme": old_theme, "enabled": bool(settings.get("ap_enabled")),
+                       "review": bool(settings.get("ap_review")), "per_day": settings.get("ap_per_day"),
+                       "clips": settings.get("ap_clips"), "clip_seconds": settings.get("ap_clip_seconds"),
+                       "hashtags": settings.get("ap_hashtags"), "also_post": also,
+                       "setup": {k: v for k, v in old_setup.items() if k in ("done", "channel", "brand_name", "email")}})
+    db.execute("UPDATE topics SET account_id=? WHERE account_id IS NULL", (aid,))
+    settings.set_many({"ap_migrated": True})
+
+
+# ---------------------------------------------------------------- setup checklist (per channel)
+
+def save_setup(aid: int, changes: dict) -> dict:
+    st = cfg(aid)["setup"]
+    if "channel" in changes and changes["channel"] in ("aged", "new", None):
+        st["channel"] = changes["channel"]
+    done = dict(st.get("done") or {})
     for k, v in (changes.get("done") or {}).items():
         if k not in SETUP_KEYS:
             continue
         if v:
-            st["done"].setdefault(k, time.time())
+            done.setdefault(k, time.time())
         else:
-            st["done"].pop(k, None)
+            done.pop(k, None)
+    st["done"] = done
     for k in ("brand_name", "email"):
         if k in changes:
             st[k] = str(changes[k] or "")[:120]
-    settings.set_many({"ap_setup": json.dumps(st)})
-    return setup_view()
+    save_cfg(aid, {"setup": st})
+    return setup_view(aid)
 
 
-def setup_view() -> dict:
-    st = setup_state()
+def setup_view(aid: int) -> dict:
+    c = cfg(aid)
+    st = c["setup"]
     done = dict(st["done"])
-    if cfg()["niche"]:
+    if c["niche"] and c["theme"]:
         done.setdefault("niche", True)
-    if db.scalar("SELECT 1 FROM accounts WHERE platform='youtube'"):
-        done["connect"] = done.get("connect") or True
-    if cfg()["enabled"]:
+    if c["enabled"]:
         done["start"] = done.get("start") or True
     if st["channel"] == "aged":  # an old channel doesn't need warming up
         done["warmup1"] = done.get("warmup1") or True
@@ -114,20 +191,18 @@ def setup_view() -> dict:
     w1 = st["done"].get("warmup1")
     # Day 2 of the warm-up is the next day: allow it from 12 hours after day 1.
     warmup2_after = (w1 + 12 * 3600) if isinstance(w1, (int, float)) and st["channel"] == "new" else None
-    required = ["niche", "channel", "warmup1", "warmup2", "eligibility", "brand", "description", "connect"]
-    if not st["channel"]:
-        done.pop("channel", None)
-    else:
+    if st["channel"]:
         done["channel"] = True
-    ready = all(done.get(k) for k in required)
+    else:
+        done.pop("channel", None)
     return {"channel": st["channel"], "done": done, "brand_name": st.get("brand_name", ""), "email": st.get("email", ""),
             "warmup2_after": warmup2_after if warmup2_after and warmup2_after > now else None,
-            "required": required, "ready": ready,
-            "left": sum(1 for k in required if not done.get(k))}
+            "required": REQUIRED, "ready": all(done.get(k) for k in REQUIRED),
+            "left": sum(1 for k in REQUIRED if not done.get(k))}
 
 
-def brand_kit(niche: str, name: str = "", email: str = "") -> dict:
-    n = (niche or "viral clips").strip()
+def brand_kit(theme: str, name: str = "", email: str = "") -> dict:
+    n = (theme or "viral clips").strip()
     title = " ".join(w if w.isupper() else w.capitalize() for w in n.split())
     names = [f"Daily Dose of {title}", f"{title} Ranked", f"Ranking {title}", f"Top {title} Clips",
              f"The {title} Countdown", f"{title} Charts"]
@@ -173,41 +248,50 @@ def format_title(title: str, highlight: list[str] | None = None) -> tuple[str, l
     return t, hl[:6]
 
 
+
 def topic_out(t: dict) -> dict:
     return {**t, "title_line": t["title"].replace("\n", " ")}
 
 
-def list_topics(status: str | None = None, limit: int = 50) -> list[dict]:
-    if status:
-        rows = db.all("SELECT * FROM topics WHERE status=? ORDER BY id DESC LIMIT ?" if status != "queued"
-                      else "SELECT * FROM topics WHERE status=? ORDER BY pos, id LIMIT ?", (status, limit))
+def list_topics(aid: int, status: str | None = None, limit: int = 50) -> list[dict]:
+    if status == "queued":
+        rows = db.all("SELECT * FROM topics WHERE account_id=? AND status='queued' ORDER BY pos, id LIMIT ?", (aid, limit))
+    elif status:
+        rows = db.all("SELECT * FROM topics WHERE account_id=? AND status=? ORDER BY id DESC LIMIT ?", (aid, status, limit))
     else:
-        rows = db.all("SELECT * FROM topics ORDER BY id DESC LIMIT ?", (limit,))
+        rows = db.all("SELECT * FROM topics WHERE account_id=? ORDER BY id DESC LIMIT ?", (aid, limit))
     return [topic_out(t) for t in rows]
 
 
-def add_topic(title: str, highlight: list[str] | None = None, query: str | None = None,
+def add_topic(aid: int, title: str, highlight: list[str] | None = None, query: str | None = None,
               links: list[str] | None = None, origin: str = "you") -> dict:
+    _account(aid)
     t, hl = format_title(title, highlight)
     key = _title_key(t)
-    for row in db.all("SELECT id, title FROM topics WHERE status IN ('queued','making')"):
+    for row in db.all("SELECT id, title FROM topics WHERE account_id=? AND status IN ('queued','making')", (aid,)):
         if _title_key(row["title"]) == key:
-            raise ValueError("That topic is already in the queue.")
+            raise ValueError("That topic is already in this channel's queue.")
     q = (query or "").strip() or re.sub(r"^(ranking|top \d+|rating)\s+", "", t.replace("\n", " "), flags=re.IGNORECASE)
     clean_links = [u.strip() for u in (links or []) if re.match(r"^https?://\S+$", u.strip())][:MAX_CLIPS + 4]
-    pos = (db.scalar("SELECT MAX(pos) FROM topics") or 0) + (1 if origin != "you" else 0)
     if origin == "you":  # your own topics go to the front of the line
-        pos = (db.scalar("SELECT MIN(pos) FROM topics WHERE status='queued'") or 0) - 1
-    tid = db.insert("topics", title=t, highlight=hl, query=q[:120], links=clean_links, status="queued", origin=origin,
-                    pos=pos, created=time.time(), updated=time.time())
+        pos = (db.scalar("SELECT MIN(pos) FROM topics WHERE account_id=? AND status='queued'", (aid,)) or 0) - 1
+    else:
+        pos = (db.scalar("SELECT MAX(pos) FROM topics WHERE account_id=?", (aid,)) or 0) + 1
+    tid = db.insert("topics", account_id=aid, title=t, highlight=hl, query=q[:120], links=clean_links, status="queued",
+                    origin=origin, pos=pos, created=time.time(), updated=time.time())
     return topic_out(db.one("SELECT * FROM topics WHERE id=?", (tid,)))
+
+
+def get_topic(tid: int) -> dict:
+    t = db.one("SELECT * FROM topics WHERE id=?", (tid,))
+    if not t:
+        raise ValueError("Topic not found")
+    return t
 
 
 def edit_topic(tid: int, title: str | None = None, highlight: list[str] | None = None,
                links: list[str] | None = None, query: str | None = None) -> dict:
-    t = db.one("SELECT * FROM topics WHERE id=?", (tid,))
-    if not t:
-        raise ValueError("Topic not found")
+    t = get_topic(tid)
     if t["status"] != "queued":
         raise ValueError("Only topics that haven't been made yet can be edited.")
     fields = {"updated": time.time()}
@@ -222,9 +306,9 @@ def edit_topic(tid: int, title: str | None = None, highlight: list[str] | None =
     return topic_out(db.one("SELECT * FROM topics WHERE id=?", (tid,)))
 
 
-def _performance_examples() -> tuple[list[str], list[str]]:
-    rows = db.all("SELECT t.title, MAX(p.views) AS views, MAX(p.avd_pct) AS avd FROM topics t JOIN posts p "
-                  "ON p.clip_id=t.clip_id WHERE p.status='posted' GROUP BY t.id ORDER BY views DESC")
+def _performance_examples(aid: int) -> tuple[list[str], list[str]]:
+    rows = db.all("SELECT t.title, MAX(p.views) AS views FROM topics t JOIN posts p ON p.clip_id=t.clip_id "
+                  "WHERE p.status='posted' AND t.account_id=? GROUP BY t.id ORDER BY views DESC", (aid,))
     good = [r["title"].replace("\n", " ") for r in rows[:5] if (r["views"] or 0) > 0]
     bad = [r["title"].replace("\n", " ") for r in rows[-5:] if len(rows) > 6]
     return good, bad
@@ -241,14 +325,14 @@ TOPIC_SCHEMA = {
 }
 
 
-def _ai_topics(niche: str, count: int, avoid: list[str]) -> list[dict]:
+def _ai_topics(aid: int, theme: str, count: int, avoid: list[str]) -> list[dict]:
     import anthropic
 
     from . import ai
-    good, bad = _performance_examples()
+    good, bad = _performance_examples(aid)
     prompt = (
         f"My YouTube Shorts channel posts ranking videos: 4-6 viral short clips about one topic, counted down, "
-        f"under a title like “Ranking funniest instant regret moments”. Niche: {niche or 'viral clips (any)'}.\n\n"
+        f"under a title like “Ranking funniest instant regret moments”. The channel is about: {theme or 'viral clips (any)'}.\n\n"
         f"Write {count} new ranking video topics that would go viral. Each needs:\n"
         f"- title: starts with “Ranking”, under 50 characters, specific and curiosity-driven, no emojis\n"
         f"- highlight: the 1-3 key words of the title to colour (copied exactly from the title)\n"
@@ -283,28 +367,32 @@ def _template_topics(niche: str, count: int, avoid: set[str]) -> list[dict]:
     return out
 
 
-def generate_topics(count: int = 8) -> list[dict]:
-    niche = cfg()["niche"]
-    avoid = [r["title"].replace("\n", " ") for r in db.all("SELECT title FROM topics ORDER BY id DESC LIMIT 200")]
+def generate_topics(aid: int, count: int = 8) -> list[dict]:
+    c = cfg(aid)
+    if not c["theme"]:
+        raise ValueError("Say what this channel ranks first (its niche settings).")
+    avoid = [r["title"].replace("\n", " ") for r in db.all(
+        "SELECT title FROM topics WHERE account_id=? ORDER BY id DESC LIMIT 200", (aid,))]
     made, origin = [], "auto"
     from . import ai
     if ai.enabled():
         try:
-            made, origin = _ai_topics(niche, count, avoid), "ai"
+            made, origin = _ai_topics(aid, c["theme"], count, avoid), "ai"
         except Exception as e:  # noqa: BLE001
             db.log(f"Claude couldn't write ranking topics this time ({e}); used the built-in ideas.", level="warn",
                    kind="automation")
     if not made:
-        made = _template_topics(niche, count, {_title_key(a) for a in avoid})
+        made = _template_topics(c["theme"], count, {_title_key(a) for a in avoid})
     out = []
     for t in made:
         try:
-            out.append(add_topic(t["title"], t.get("highlight"), t.get("query"), origin=origin))
+            out.append(add_topic(aid, t["title"], t.get("highlight"), t.get("query"), origin=origin))
         except ValueError:
             continue
     if out:
-        db.log(f"Added {len(out)} new ranking topics to the queue{' (written by Claude)' if origin == 'ai' else ''}.",
-               kind="automation")
+        name = db.scalar("SELECT name FROM accounts WHERE id=?", (aid,))
+        db.log(f"Added {len(out)} new ranking topics for {name}{' (written by Claude)' if origin == 'ai' else ''}.",
+               kind="automation", platform="youtube", ref=f"account:{aid}")
     return out
 
 
@@ -320,20 +408,21 @@ def delete_topic(tid: int) -> None:
 # ---------------------------------------------------------------- making a video
 
 def start_topic(tid: int, actor: str = "system") -> dict:
-    t = db.one("SELECT * FROM topics WHERE id=?", (tid,))
-    if not t:
-        raise ValueError("Topic not found")
+    t = get_topic(tid)
     if t["status"] == "making":
         raise ValueError("This one is already being made.")
-    c = cfg()
-    opts = {"kind": "ap_gather", "topic_id": tid, "title": t["title"], "highlight": t.get("highlight") or [],
-            "query": t.get("query") or t["title"], "links": t.get("links") or [], "count": c["clips"],
-            "clip_seconds": c["clip_seconds"], "plain": True}
+    aid = t["account_id"]
+    c = cfg(aid)
+    opts = {"kind": "ap_gather", "topic_id": tid, "account_id": aid, "title": t["title"],
+            "highlight": t.get("highlight") or [], "query": t.get("query") or t["title"], "links": t.get("links") or [],
+            "count": c["clips"], "clip_seconds": c["clip_seconds"], "plain": True}
     job = jobs.create(f"topic:{t['title'].replace(chr(10), ' ')}", opts)
-    jobs.update(job["id"], title=t["title"].replace("\n", " "))
+    name = db.scalar("SELECT name FROM accounts WHERE id=?", (aid,))
+    jobs.update(job["id"], title=t["title"].replace("\n", " "), channel_name=name)
     db.update("topics", tid, status="making", job_id=job["id"], ranking_job_id=None, note=None, started=time.time(),
               updated=time.time())
-    db.log(f"Started making “{t['title'].replace(chr(10), ' ')}”.", kind="automation", actor=actor, ref=f"job:{job['id']}")
+    db.log(f"Started making “{t['title'].replace(chr(10), ' ')}” for {name}.", kind="automation", actor=actor,
+           platform="youtube", ref=f"job:{job['id']}")
     return jobs.get(job["id"])
 
 
@@ -542,8 +631,9 @@ def on_gather_done(job: dict) -> dict | None:
     opts = job.get("options") or {}
     tid = opts.get("topic_id")
     topic = db.one("SELECT * FROM topics WHERE id=?", (tid,)) if tid else None
-    if tid and not topic:
+    if not topic:
         return None  # topic deleted meanwhile
+    aid = topic["account_id"]
     play = play_order(job.get("clips") or [])
     n = len(play)
     segments = [{"job_id": job["id"], "idx": c["index"], "label": c["title"], "rank": n - i,
@@ -552,12 +642,12 @@ def on_gather_done(job: dict) -> dict | None:
     style["hook_highlight"] = list(opts.get("highlight") or [])
     title = opts.get("title") or job.get("title") or f"Top {n}"
     spec = {"segments": segments, "style": style, "hook": title, "title": title.replace("\n", " ")}
-    c = cfg()
-    accts = account_ids()
-    rj = ranking.create(spec, account_ids=accts, auto_post=bool(accts) and not c["review"],
-                        extra={"topic_id": tid, "autopilot": True, "hashtags": c["hashtags"] or None})
-    if tid:
-        db.update("topics", tid, ranking_job_id=rj["id"], updated=time.time())
+    c = cfg(aid)
+    accts = post_to(aid)
+    rj = ranking.create(spec, account_ids=accts, auto_post=not c["review"],
+                        extra={"topic_id": tid, "account_id": aid, "autopilot": True, "hashtags": c["hashtags"] or None})
+    jobs.update(rj["id"], channel_name=db.scalar("SELECT name FROM accounts WHERE id=?", (aid,)))
+    db.update("topics", tid, ranking_job_id=rj["id"], updated=time.time())
     return rj
 
 
@@ -575,13 +665,20 @@ def on_failed(job: dict, error: str) -> None:
         db.update("topics", tid, status="failed", note=error[:300], updated=time.time())
 
 
+def on_channel_removed(aid: int) -> None:
+    """The channel was unlinked: stop its work and forget its settings and queue."""
+    for t in db.all("SELECT id FROM topics WHERE account_id=? AND status IN ('queued','making')", (aid,)):
+        delete_topic(t["id"])
+    db.execute("DELETE FROM ap_channels WHERE account_id=?", (aid,))
+
+
 # ---------------------------------------------------------------- the loop
 
-state = {"message": "", "at": 0.0}
+state: dict[int, dict] = {}  # account id -> {"message", "at"}
 
 
-def _say(msg: str) -> None:
-    state.update(message=msg, at=time.time())
+def _say(aid: int, msg: str) -> None:
+    state[aid] = {"message": msg, "at": time.time()}
 
 
 _tick_lock = threading.Lock()
@@ -591,50 +688,56 @@ def tick() -> None:
     if not _tick_lock.acquire(blocking=False):
         return
     try:
-        _tick()
+        migrate_legacy()
+        for t in db.all("SELECT * FROM topics WHERE status='making'"):  # a job deleted from the app frees its topic
+            if not any(jobs.get(j) for j in (t.get("job_id"), t.get("ranking_job_id")) if j):
+                db.update("topics", t["id"], status="failed", note="Stopped before it finished.", updated=time.time())
+        for aid in channel_ids():
+            try:
+                _tick_channel(aid)
+            except Exception as e:  # noqa: BLE001  (one channel's problem doesn't stop the others)
+                _say(aid, f"Problem: {e}")
+                db.log(f"Autopilot problem on {db.scalar('SELECT name FROM accounts WHERE id=?', (aid,))}: {e}",
+                       level="warn", kind="automation", platform="youtube", ref=f"account:{aid}")
     finally:
         _tick_lock.release()
 
 
-def _tick() -> None:
-    c = cfg()
+def _tick_channel(aid: int) -> None:
+    c = cfg(aid)
     if not c["enabled"]:
-        return _say("Autopilot is off.")
+        return _say(aid, "Autopilot is off.")
+    if not c["niche"]:
+        return _say(aid, "Choose this channel's niche to start.")
+    if db.scalar("SELECT status FROM accounts WHERE id=?", (aid,)) == "reauth":
+        return _say(aid, "This channel needs re-linking (Accounts).")
     if jobs.all_paused():
-        return _say("Paused: all clipping is paused.")
-    if not account_ids():
-        return _say("Waiting for a connected YouTube channel (Accounts).")
-    making = db.all("SELECT * FROM topics WHERE status='making'")
-    for t in making:  # a job that vanished (deleted from the app) frees its topic
-        if not any(jobs.get(j) for j in (t.get("job_id"), t.get("ranking_job_id")) if j):
-            db.update("topics", t["id"], status="failed", note="Stopped before it finished.", updated=time.time())
-    if db.scalar("SELECT COUNT(*) FROM topics WHERE status='making'"):
-        return _say("Making a video…")
+        return _say(aid, "Paused: all video making is paused.")
+    if db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=? AND status='making'", (aid,)):
+        return _say(aid, "Making a video…")
     day = time.time() - 86400
-    started = db.scalar("SELECT COUNT(*) FROM topics WHERE started>? AND status IN ('making','made')", (day,)) or 0
+    started = db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=? AND started>? AND status IN ('making','made')",
+                        (aid, day)) or 0
     if started >= c["per_day"]:
-        nxt = db.scalar("SELECT MIN(started) FROM topics WHERE started>? AND status IN ('making','made')", (day,))
-        state["next_at"] = (nxt or time.time()) + 86400
-        return _say(f"Made {started} today (your limit is {c['per_day']}/day). The next one starts later.")
+        return _say(aid, f"Made {started} today (limit {c['per_day']}/day). The next one starts later.")
     if c["review"]:
-        waiting = db.scalar("SELECT COUNT(*) FROM clips c JOIN topics t ON t.clip_id=c.id WHERE c.status='pending'") or 0
+        waiting = db.scalar("SELECT COUNT(*) FROM clips c JOIN topics t ON t.clip_id=c.id "
+                            "WHERE c.status='pending' AND t.account_id=?", (aid,)) or 0
         if waiting >= 3:
-            return _say(f"{waiting} videos are waiting for you to check them in Review.")
-    accts = account_ids()
-    backlog = db.scalar(f"SELECT COUNT(*) FROM posts WHERE status='scheduled' AND account_id IN ({','.join('?' * len(accts))})",
-                        accts) or 0
+            return _say(aid, f"{waiting} videos are waiting for you to check them in Review.")
+    backlog = db.scalar("SELECT COUNT(*) FROM posts WHERE status='scheduled' AND account_id=?", (aid,)) or 0
     if backlog >= max(c["per_day"] * 3, 3):
-        return _say(f"{backlog} videos are already scheduled. Making more once some are posted.")
-    if (db.scalar("SELECT COUNT(*) FROM topics WHERE status='queued'") or 0) < 2:
-        generate_topics(8)
-    t = db.one("SELECT * FROM topics WHERE status='queued' ORDER BY pos, id LIMIT 1")
+        return _say(aid, f"{backlog} videos are already scheduled. Making more once some are posted.")
+    if (db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=? AND status='queued'", (aid,)) or 0) < 2:
+        generate_topics(aid, 8)
+    t = db.one("SELECT * FROM topics WHERE account_id=? AND status='queued' ORDER BY pos, id LIMIT 1", (aid,))
     if not t:
-        return _say("No topics left. Add some, or set your niche so new ones can be written.")
+        return _say(aid, "No topics left. Add some, or tap Suggest topics.")
     start_topic(t["id"])
-    _say("Making a video…")
+    _say(aid, "Making a video…")
 
 
-# ---------------------------------------------------------------- performance
+# ---------------------------------------------------------------- performance & overview
 
 def verdict(avd_pct: float | None, swipe: float | None) -> dict:
     out = {"level": "wait", "text": "Waiting for YouTube's numbers (they take about 2 days)."}
@@ -652,11 +755,14 @@ def verdict(avd_pct: float | None, swipe: float | None) -> dict:
     return out
 
 
-def performance(limit: int = 60) -> dict:
+def performance(aid: int | None = None, limit: int = 60) -> dict:
+    where, args = ("AND t.account_id=?", [aid]) if aid else ("", [])
     rows = db.all(
         "SELECT p.id, p.platform, p.url, p.views, p.likes, p.posted_at, p.avd, p.avd_pct, p.swipe_pct, c.title, "
-        "c.duration, c.thumb, c.job_id, t.id AS topic_id FROM posts p JOIN clips c ON c.id=p.clip_id "
-        "JOIN topics t ON t.clip_id=c.id WHERE p.status='posted' ORDER BY p.posted_at DESC LIMIT ?", (limit,))
+        "c.duration, c.thumb, c.job_id, t.id AS topic_id, t.account_id, a.name AS channel_name, a.avatar AS channel_avatar "
+        "FROM posts p JOIN clips c ON c.id=p.clip_id JOIN topics t ON t.clip_id=c.id "
+        f"LEFT JOIN accounts a ON a.id=t.account_id WHERE p.status='posted' {where} "
+        "ORDER BY p.posted_at DESC LIMIT ?", [*args, limit])
     out = []
     for r in rows:
         r["verdict"] = verdict(r["avd_pct"], r["swipe_pct"])
@@ -670,23 +776,51 @@ def performance(limit: int = 60) -> dict:
                         "avg_swipe": round(sum(with_swipe) / len(with_swipe), 1) if with_swipe else None}}
 
 
-def overview() -> dict:
-    c = cfg()
+def _made_today(aid: int) -> int:
+    return db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=? AND started>? AND status IN ('making','made')",
+                     (aid, time.time() - 86400)) or 0
+
+
+def _to_review(aid: int) -> int:
+    return db.scalar("SELECT COUNT(*) FROM clips c JOIN topics t ON t.clip_id=c.id WHERE c.status='pending' "
+                     "AND t.account_id=?", (aid,)) or 0
+
+
+def channel_summary(a: dict) -> dict:
+    c = cfg(a["id"])
+    s = setup_view(a["id"])
+    return {"id": a["id"], "name": a["name"], "handle": a.get("handle"), "avatar": a.get("avatar"),
+            "followers": a.get("followers"), "account_status": a.get("status"),
+            "niche": c["niche"], "niche_name": NICHES[c["niche"]]["name"] if c["niche"] else None, "theme": c["theme"],
+            "enabled": c["enabled"], "review": c["review"], "per_day": c["per_day"],
+            "status": state.get(a["id"], {}).get("message") or ("Autopilot is off." if not c["enabled"] else "Starting…"),
+            "made_today": _made_today(a["id"]), "to_review": _to_review(a["id"]),
+            "making": bool(db.scalar("SELECT 1 FROM topics WHERE account_id=? AND status='making'", (a["id"],))),
+            "queued": db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=? AND status='queued'", (a["id"],)) or 0,
+            "setup_left": s["left"], "setup_ready": s["ready"]}
+
+
+def channels() -> list[dict]:
+    migrate_legacy()
+    return [channel_summary(a) for a in db.all("SELECT * FROM accounts WHERE platform='youtube' ORDER BY id")]
+
+
+def overview(aid: int) -> dict:
+    a = _account(aid)
+    c = cfg(aid)
     making_jobs = []
-    for t in db.all("SELECT * FROM topics WHERE status='making' ORDER BY started"):
+    for t in db.all("SELECT * FROM topics WHERE account_id=? AND status='making' ORDER BY started", (aid,)):
         for jid in (t.get("ranking_job_id"), t.get("job_id")):
             j = jobs.get(jid) if jid else None
             if j:
                 making_jobs.append(j)
                 break
     return {
-        "config": c, "status": dict(state), "setup": setup_view(),
-        "queued": list_topics("queued", 30),
+        "channel": channel_summary(a), "config": c, "setup": setup_view(aid),
+        "queued": list_topics(aid, "queued", 30),
         "recent": [topic_out(t) for t in db.all(
-            "SELECT * FROM topics WHERE status IN ('made','failed','making') ORDER BY updated DESC LIMIT 12")],
-        "making": making_jobs,
-        "to_review": db.scalar("SELECT COUNT(*) FROM clips c JOIN topics t ON t.clip_id=c.id WHERE c.status='pending'") or 0,
-        "made_today": db.scalar("SELECT COUNT(*) FROM topics WHERE started>? AND status IN ('making','made')",
-                                (time.time() - 86400,)) or 0,
-        "accounts": account_ids(), "niches": NICHES,
+            "SELECT * FROM topics WHERE account_id=? AND status IN ('made','failed','making') ORDER BY updated DESC LIMIT 12",
+            (aid,))],
+        "making": making_jobs, "to_review": _to_review(aid), "made_today": _made_today(aid),
+        "post_to": post_to(aid),
     }

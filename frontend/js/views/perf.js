@@ -1,10 +1,13 @@
 // Performance: the two numbers that decide whether a Short gets pushed, for every Autopilot video.
 import { get, post, withToken } from "../api.js";
-import { empty, h, num, toast, when } from "../ui.js";
+import { listChannels } from "../channels.js";
+import { avatar, empty, h, num, toast, when } from "../ui.js";
 
-export async function render(root) {
+export async function render(root, params) {
+  let channel = Number(params.get("channel")) || null;  // null = all channels
   async function draw() {
-    const p = await get("/api/autopilot/performance");
+    const [p, meta] = await Promise.all([get(`/api/performance${channel ? "?channel=" + channel : ""}`), listChannels()]);
+    const chans = meta.channels;
     const s = p.summary;
     const refresh = h("button", { class: "ghost sm", onclick: async () => {
       refresh.disabled = true; refresh.textContent = "Refreshing…";
@@ -12,6 +15,10 @@ export async function render(root) {
     } }, "↻ Refresh stats");
     const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
     const kids = [
+      chans.length > 1 ? h("nav", { class: "chips channel-switch", "aria-label": "Channel" },
+        h("button", { type: "button", class: "chip" + (!channel ? " on" : ""), onclick: () => { channel = null; draw(); } }, "All channels"),
+        chans.map((c) => h("button", { type: "button", class: "chip" + (c.id === channel ? " on" : ""), onclick: () => { channel = c.id; draw(); } },
+          avatar(c.avatar, c.name), h("span", {}, c.name)))) : "",
       h("div", { class: "tiles" },
         tile("Videos posted", num(s.posted)), tile("Views", num(s.views)),
         tile("Avg view duration", pct(s.avg_avd_pct), s.avg_avd_pct == null ? "" : s.avg_avd_pct >= 100 ? "good" : s.avg_avd_pct >= 80 ? "" : "bad"),
@@ -37,7 +44,7 @@ export async function render(root) {
             r.thumb_url ? h("img", { class: "thumb-tall-sm", src: withToken(r.thumb_url), alt: "" }) : h("span", { class: "thumb-tall-sm" }),
             h("div", { class: "grow" },
               h("div", { class: "ellipsis" }, r.title),
-              h("div", { class: "muted small" }, when(r.posted_at), " · ", `${Math.round(r.duration || 0)}s long`),
+              h("div", { class: "muted small" }, !channel && chans.length > 1 && r.channel_name ? `${r.channel_name} · ` : "", when(r.posted_at), " · ", `${Math.round(r.duration || 0)}s long`),
               h("div", { class: `verdict v-${r.verdict.level}` }, r.verdict.text)),
             h("div", { class: "perf-nums" },
               h("div", {}, h("b", {}, num(r.views)), h("span", { class: "muted small" }, "views")),

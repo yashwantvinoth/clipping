@@ -101,6 +101,7 @@ export function refreshBadges() {
   get("/api/overview").then((o) => {
     setBadge("queue", o.pending_clips);
     setBadge("setup", o.setup_left || 0);
+    setBadge("home", o.channels_need_niche || 0);
     const bb = $("#bell-badge");
     bb.hidden = !o.unread_notifications;
     bb.textContent = o.unread_notifications > 99 ? "99+" : o.unread_notifications;

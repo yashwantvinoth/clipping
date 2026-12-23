@@ -756,3 +756,32 @@ body[data-route="rank"] main { max-width: 1560px; }
 @media (max-width: 640px) { .perf-row { flex-wrap: wrap; } .perf-nums { width: 100%; justify-content: space-around; } }
 .rk-hook-in { resize: vertical; min-height: 56px; }
 .gs-body > button, .gs-body > a.button, .gs-body > .status { align-self: flex-start; }
+
+/* ---- channels (one autopilot per YouTube channel) ---- */
+.channel-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.ch-card { gap: 10px; }
+.ch-card.is-on { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.ch-top { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; min-width: 0; }
+.ch-top .grow { min-width: 0; }
+.ch-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--muted); }
+.ch-card.is-on .ch-state { color: var(--accent); }
+.ch-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.ch-stats a { color: var(--blue); }
+.ch-stats a.accent { color: var(--accent); font-weight: 700; }
+.ch-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ch-bar-me { flex: 1; min-width: 0; gap: 8px; }
+.ch-bar select.sm { width: auto; padding: 6px 10px; font-size: 13px; }
+.channel-switch { margin-bottom: 2px; }
+.channel-switch .chip { display: inline-flex; align-items: center; gap: 6px; }
+.channel-switch .avatar, .ch-bar .avatar { width: 22px; height: 22px; font-size: 11px; }
+.niche-list { display: flex; flex-direction: column; gap: 8px; }
+.niche-card { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--card-2); color: var(--text); width: 100%; justify-content: flex-start; }
+.niche-card .grow { display: flex; flex-direction: column; gap: 4px; }
+.niche-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 18px color-mix(in srgb, var(--accent) 25%, transparent); }
+.niche-card.soon { opacity: .5; }
+.niche-radio { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); flex: none; margin-top: 2px; }
+.niche-card.on .niche-radio { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
+.niche-eg { font-size: 12px; color: var(--blue); }
+.ch-state .ap-dot { width: 9px; height: 9px; }
+.ch-card.is-on .ap-dot { background: var(--good); animation: ap-pulse 1.8s infinite; }

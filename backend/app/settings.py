@@ -24,6 +24,9 @@ DEFAULTS: dict = {
     "ap_account_ids": [],        # accounts to post to (empty = every linked YouTube channel)
     "ap_hashtags": "#shorts #ranking #viral",
     "ap_setup": "",              # JSON: setup & warm-up checklist
+    # (v2.6.1+: the ap_* values above are only read once, to move them onto the first channel; each YouTube
+    #  channel now has its own autopilot settings in the ap_channels table)
+    "ap_migrated": False,
     "channel_clipping": False,   # the old "watch channels and clip their uploads" mode
     "posting_gap_minutes": 90,
     "posting_start_hour": 9,

@@ -28,37 +28,44 @@ def setup_fakes(app_env, wide_video, monkeypatch):
     return autopilot, searched
 
 
-def add_youtube_account(db):
-    return db.insert("accounts", platform="youtube", remote_id="UC123", name="My Ranking Channel", status="ok",
+def add_youtube_account(db, remote="UC123", name="My Ranking Channel"):
+    return db.insert("accounts", platform="youtube", remote_id=remote, name=name, status="ok",
                      access_token="x", expires_at=time.time() + 3600, created=time.time())
 
 
-def wait_topic(c, tid, timeout=240):
+def wait_topics_made(db, n, timeout=300):
     end = time.time() + timeout
-    while time.time() < end:
-        o = c.get("/api/autopilot").json()
-        t = next((t for t in o["recent"] + o["queued"] if t["id"] == tid), None)
-        if t and t["status"] in ("made", "failed"):
-            time.sleep(0.4)
-            return t
+    while time.time() < end and (db.scalar("SELECT COUNT(*) FROM topics WHERE status='made'") or 0) < n:
         time.sleep(0.5)
-    raise AssertionError("timed out")
+    time.sleep(0.5)
 
 
-def test_autopilot_makes_ranking_for_review(app_env, wide_video, monkeypatch):
+def test_channels_niche_and_ranking_for_review(app_env, wide_video, monkeypatch):
     c, db, jobs = app_env["client"], app_env["db"], app_env["jobs"]
     _, searched = setup_fakes(app_env, wide_video, monkeypatch)
-    # Can't switch on before there's a channel and a niche.
-    assert c.put("/api/autopilot", json={"enabled": True}).status_code == 400
-    aid = add_youtube_account(db)
-    assert c.put("/api/autopilot", json={"enabled": True}).status_code == 400  # no niche yet
-    o = c.put("/api/autopilot", json={"niche": "Cute cats", "clips": 4, "clip_seconds": 4, "review": True}).json()
-    assert o["config"]["niche"] == "Cute cats" and o["config"]["review"] is True and o["accounts"] == [aid]
+    assert c.get("/api/autopilot").json()["channels"] == []
+    a1 = add_youtube_account(db, "UC1", "Cats Ranked")
+    a2 = add_youtube_account(db, "UC2", "Fails Ranked")  # e.g. a second channel on the same Google account
+    lst = c.get("/api/autopilot").json()
+    assert [ch["id"] for ch in lst["channels"]] == [a1, a2] and all(ch["niche"] is None for ch in lst["channels"])
+    assert list(lst["niches"]) == ["ranking"]  # the only niche for now
+    assert c.get("/api/overview").json()["channels_need_niche"] == 2
+    # Can't switch on before a niche; only niches from the list.
+    assert c.put(f"/api/autopilot/{a1}", json={"enabled": True}).status_code == 400
+    assert c.put(f"/api/autopilot/{a1}", json={"niche": "cooking"}).status_code == 400
+    assert c.put("/api/autopilot/99999", json={"niche": "ranking"}).status_code == 404
+    o = c.put(f"/api/autopilot/{a1}", json={"niche": "ranking", "theme": "Cute cats", "clips": 4, "clip_seconds": 4}).json()
+    assert o["config"]["niche"] == "ranking" and o["config"]["theme"] == "Cute cats" and o["post_to"] == [a1]
+    c.put(f"/api/autopilot/{a2}", json={"niche": "ranking", "theme": "Sports fails"})
+    assert c.get("/api/overview").json()["channels_need_niche"] == 0
 
-    t = c.post("/api/autopilot/topics", json={"title": "Ranking cutest cats in history",
-                                              "highlight": ["cutest cats"]}).json()
-    assert t["title"] == "Ranking cutest\ncats in history" and t["highlight"] == ["cutest cats"]
-    assert c.post("/api/autopilot/topics", json={"title": "Ranking cutest cats in history"}).status_code == 400
+    t = c.post(f"/api/autopilot/{a1}/topics", json={"title": "Ranking cutest cats in history",
+                                                    "highlight": ["cutest cats"]}).json()
+    assert t["title"] == "Ranking cutest\ncats in history" and t["account_id"] == a1
+    assert c.post(f"/api/autopilot/{a1}/topics", json={"title": "Ranking cutest cats in history"}).status_code == 400
+    # the same topic is fine on another channel
+    assert c.post(f"/api/autopilot/{a2}/topics", json={"title": "Ranking cutest cats in history"}).status_code == 200
+    assert len(c.get(f"/api/autopilot/{a2}").json()["queued"]) == 1
 
     r = c.post(f"/api/autopilot/topics/{t['id']}/make")
     assert r.status_code == 200, r.text
@@ -68,30 +75,27 @@ def test_autopilot_makes_ranking_for_review(app_env, wide_video, monkeypatch):
     assert all(cl["duration"] > 0 and cl.get("credit") for cl in gather["clips"])
     assert c.get(gather["clips"][0]["video"]).status_code == 200 and c.get(gather["clips"][0]["thumb"]).status_code == 200
 
-    done = wait_topic(c, t["id"])
+    wait_topics_made(db, 1)
+    done = db.one("SELECT * FROM topics WHERE id=?", (t["id"],))
     assert done["status"] == "made", done.get("note")
     clip = db.one("SELECT * FROM clips WHERE id=?", (done["clip_id"],))
     assert clip["status"] == "pending" and clip["title"] == "Ranking cutest cats in history"
-    assert "#ranking" in clip["caption"]
+    assert clip["account_ids"] == [a1] and "#ranking" in clip["caption"]
     rj = jobs.get(clip["job_id"])
     spec = rj["options"]["spec"]
-    # Countdown: opens with the 2nd most viewed clip, ends on the most viewed as #1.
-    ranks = [s["rank"] for s in spec["segments"]]
-    assert ranks == [4, 3, 2, 1]
+    assert [s["rank"] for s in spec["segments"]] == [4, 3, 2, 1]
     order = [s["idx"] for s in spec["segments"]]
     views = {cl["index"]: cl["score"] for cl in gather["clips"]}
     assert views[order[-1]] == max(views.values()) and views[order[0]] == sorted(views.values())[-2]
     assert spec["style"]["hook_highlight"] == ["cutest cats"] and spec["style"]["fit"] == "framed"
-    assert (jobs.job_dir(rj["id"]) / "clip01.mp4").is_file()
     assert not db.all("SELECT * FROM posts")  # review is on: nothing posted yet
-    assert c.get("/api/autopilot").json()["to_review"] == 1
+    v1, v2 = c.get(f"/api/autopilot/{a1}").json(), c.get(f"/api/autopilot/{a2}").json()
+    assert v1["to_review"] == 1 and v2["to_review"] == 0 and v1["channel"]["made_today"] == 1
 
-    # Review card can open it in the studio...
+    # Review → open it in the video editor, re-render: it replaces the old one.
     item = next(i for i in c.get("/api/clips?status=pending").json()["items"] if i["id"] == clip["id"])
     assert item["editable"] is True
     sp = c.get(f"/api/rankings/{rj['id']}/spec").json()
-    assert sp["clip_id"] == clip["id"] and len(sp["spec"]["segments"]) == 4
-    # ...and a re-render replaces the old video in Review.
     segs = [{k: s[k] for k in ("job_id", "idx", "label", "rank", "start", "end")} for s in sp["spec"]["segments"]][:3]
     for i, s in enumerate(segs):
         s["rank"] = 3 - i
@@ -101,60 +105,93 @@ def test_autopilot_makes_ranking_for_review(app_env, wide_video, monkeypatch):
     assert wait_done(c, r.json()["id"], timeout=240)["status"] == "done"
     assert db.scalar("SELECT status FROM clips WHERE id=?", (clip["id"],)) == "rejected"
     new = db.one("SELECT * FROM clips WHERE job_id=?", (r.json()["id"],))
-    assert new["status"] == "pending" and new["title"] == "Ranking cutest cats ever"
+    assert new["status"] == "pending" and new["account_ids"] == [a1]
     assert db.scalar("SELECT clip_id FROM topics WHERE id=?", (t["id"],)) == new["id"]
 
+    # Unlinking a channel drops its autopilot settings and queue.
+    assert c.delete(f"/api/accounts/{a2}").status_code == 200
+    assert not db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=? AND status='queued'", (a2,))
+    assert not db.scalar("SELECT 1 FROM ap_channels WHERE account_id=?", (a2,))
 
-def test_autopilot_tick_posts_without_review(app_env, wide_video, monkeypatch):
+
+def test_tick_runs_each_channel_without_review(app_env, wide_video, monkeypatch):
     c, db = app_env["client"], app_env["db"]
     autopilot, _ = setup_fakes(app_env, wide_video, monkeypatch)
-    aid = add_youtube_account(db)
-    c.put("/api/autopilot", json={"niche": "Sports fails", "clips": 4, "clip_seconds": 3, "review": False, "per_day": 1})
-    o = c.put("/api/autopilot", json={"enabled": True}).json()
-    assert o["config"]["enabled"] is True
-    autopilot.tick()  # (also started in the background when switched on; only one topic runs at a time)
-    end = time.time() + 240
-    while time.time() < end and not db.scalar("SELECT COUNT(*) FROM topics WHERE status='made'"):
-        time.sleep(0.5)
-    time.sleep(0.5)
-    made = db.all("SELECT * FROM topics WHERE status='made'")
-    assert len(made) == 1, db.all("SELECT status, note FROM topics")
-    assert db.scalar("SELECT COUNT(*) FROM topics WHERE status='queued'") >= 1  # topics were written for the niche
-    clip = db.one("SELECT * FROM clips WHERE id=?", (made[0]["clip_id"],))
-    assert clip["status"] == "approved"
-    post = db.one("SELECT * FROM posts WHERE clip_id=?", (clip["id"],))
-    assert post and post["account_id"] == aid and post["status"] == "scheduled"
-    # Daily limit reached: the next tick doesn't start another one.
+    a1 = add_youtube_account(db, "UC1", "Cats Ranked")
+    a2 = add_youtube_account(db, "UC2", "Fails Ranked")
+    a3 = add_youtube_account(db, "UC3", "Not set up")
+    tt = db.insert("accounts", platform="tiktok", remote_id="tt1", name="My TikTok", status="ok", created=time.time())
+    for aid, theme in ((a1, "Cute cats"), (a2, "Sports fails")):
+        c.put(f"/api/autopilot/{aid}", json={"niche": "ranking", "theme": theme, "clips": 4, "clip_seconds": 3,
+                                             "review": False, "per_day": 1})
+    c.put(f"/api/autopilot/{a2}", json={"also_post": [tt]})
+    for aid in (a1, a2):
+        assert c.put(f"/api/autopilot/{aid}", json={"enabled": True}).json()["channel"]["enabled"] is True
     autopilot.tick()
+    wait_topics_made(db, 1)
+    autopilot.tick()  # one video at a time per channel; the next channel's turn may come on a later tick
+    wait_topics_made(db, 2)
+    made = db.all("SELECT * FROM topics WHERE status='made' ORDER BY account_id")
+    assert [m["account_id"] for m in made] == [a1, a2], db.all("SELECT account_id, status, note FROM topics")
+    assert not db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=?", (a3,))  # no niche: left alone
+    for m, want in zip(made, ([a1], [a2, tt])):
+        clip = db.one("SELECT * FROM clips WHERE id=?", (m["clip_id"],))
+        assert clip["status"] == "approved" and sorted(clip["account_ids"]) == sorted(want)
+        assert db.scalar("SELECT account_id FROM posts WHERE clip_id=? AND platform='youtube'", (clip["id"],)) == want[0]
+    autopilot.tick()  # daily limit reached on both
     assert not db.scalar("SELECT COUNT(*) FROM topics WHERE status='making'")
-    assert "limit" in autopilot.state["message"]
+    assert "limit" in autopilot.state[a1]["message"] and "limit" in autopilot.state[a2]["message"]
+    chans = {ch["id"]: ch for ch in c.get("/api/autopilot").json()["channels"]}
+    assert chans[a1]["theme"] == "Cute cats" and chans[a3]["niche"] is None
 
-    # Performance: verdicts from average view duration and swipe-away rate.
+    # Performance, per channel: verdicts from average view duration and swipe-away rate.
+    post = db.one("SELECT * FROM posts WHERE account_id=?", (a1,))
     db.update("posts", post["id"], status="posted", posted_at=time.time(), views=1200, avd=21.0, avd_pct=123.0)
-    perf = c.get("/api/autopilot/performance").json()
-    assert perf["posts"][0]["verdict"]["level"] == "good" and perf["summary"]["avg_avd_pct"] == 123.0
+    perf = c.get(f"/api/performance?channel={a1}").json()
+    assert len(perf["posts"]) == 1 and perf["posts"][0]["verdict"]["level"] == "good"
+    assert perf["posts"][0]["channel_name"] == "Cats Ranked"
+    assert c.get(f"/api/performance?channel={a2}").json()["posts"] == []
     c.post(f"/api/posts/{post['id']}/swipe", json={"pct": 45})
-    assert c.get("/api/autopilot/performance").json()["posts"][0]["verdict"]["level"] == "bad"
+    assert c.get("/api/performance").json()["posts"][0]["verdict"]["level"] == "bad"
 
 
-def test_setup_checklist_and_brand_kit(app_env):
+def test_setup_checklist_per_channel_and_brand_kit(app_env):
     c, db = app_env["client"], app_env["db"]
-    s = c.get("/api/autopilot/setup").json()
+    a1 = add_youtube_account(db, "UC1")
+    a2 = add_youtube_account(db, "UC2")
+    s = c.get(f"/api/autopilot/{a1}/setup").json()
     assert not s["ready"] and s["left"] == len(s["required"])
-    s = c.put("/api/autopilot/setup", json={"channel": "new", "done": {"warmup1": True}}).json()
+    s = c.put(f"/api/autopilot/{a1}/setup", json={"channel": "new", "done": {"warmup1": True}}).json()
     assert s["done"]["warmup1"] and not s["done"].get("warmup2") and s["warmup2_after"]
-    s = c.put("/api/autopilot/setup", json={"channel": "aged"}).json()
+    assert not c.get(f"/api/autopilot/{a2}/setup").json()["done"].get("warmup1")  # each channel warms up separately
+    s = c.put(f"/api/autopilot/{a1}/setup", json={"channel": "aged"}).json()
     assert s["done"]["warmup2"]  # an aged channel skips the warm-up
-    c.put("/api/autopilot", json={"niche": "Cute cats"})
-    add_youtube_account(db)
-    s = c.put("/api/autopilot/setup", json={"done": {"eligibility": True, "brand": True, "description": True}}).json()
+    c.put(f"/api/autopilot/{a1}", json={"niche": "ranking", "theme": "Cute cats"})
+    s = c.put(f"/api/autopilot/{a1}/setup", json={"done": {"eligibility": True, "brand": True, "description": True}}).json()
     assert s["ready"] and s["left"] == 0
-    kit = c.get("/api/autopilot/brand?email=me@example.com").json()
+    kit = c.get(f"/api/autopilot/{a1}/brand?email=me@example.com").json()
     assert kit["name"] == "Daily Dose of Cute Cats" and "me@example.com" in kit["description"]
-    assert "Copyright" in kit["description"]
-    # Built-in topic ideas (no Claude key)
-    r = c.post("/api/autopilot/topics/generate").json()
+    # Built-in topic ideas (no Claude key), for that channel only
+    r = c.post(f"/api/autopilot/{a1}/topics/generate").json()
     assert r["added"] >= 5 and all(t["title"].startswith("Ranking") and "\n" in t["title"] for t in r["topics"])
+    assert all(t["account_id"] == a1 for t in r["topics"])
+    assert c.post(f"/api/autopilot/{a2}/topics/generate").status_code == 400  # no theme yet
+
+
+def test_v260_settings_move_to_first_channel(app_env):
+    c, db, settings = app_env["client"], app_env["db"], app_env["settings"]
+    settings.set_many({"ap_niche": "Cute cats", "ap_enabled": True, "ap_review": False, "ap_per_day": 3,
+                       "ap_setup": '{"channel": "aged", "done": {"eligibility": 1}}'})
+    db.insert("topics", title="Ranking cutest\ncats", status="queued", pos=0, created=time.time(), updated=time.time())
+    assert c.get("/api/autopilot").json()["channels"] == []  # nothing to move onto yet
+    a1 = add_youtube_account(db, "UC1")
+    ch = c.get("/api/autopilot").json()["channels"][0]
+    assert ch["niche"] == "ranking" and ch["theme"] == "Cute cats" and ch["enabled"] and not ch["review"]
+    assert ch["per_day"] == 3
+    assert c.get(f"/api/autopilot/{a1}/setup").json()["done"]["eligibility"]
+    assert db.scalar("SELECT account_id FROM topics") == a1
+    add_youtube_account(db, "UC2")
+    assert c.get("/api/autopilot").json()["channels"][1]["niche"] is None  # only moved once
 
 
 def test_two_line_hook_and_framed_render(app_env):

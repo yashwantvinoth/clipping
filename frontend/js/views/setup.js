@@ -1,18 +1,28 @@
-// Setup guide: choose a niche, warm up and brand the channel, connect it. After that the Autopilot does the rest.
+// Setup guide, per channel: niche, warm-up, branding, description. After that the Autopilot does the rest.
 import { get, openExternal, put } from "../api.js";
 import { refreshBadges } from "../app.js";
-import { copy, h, toast } from "../ui.js";
+import { channelSwitcher, connectYouTube, listChannels, nichePicker, pickChannel } from "../channels.js";
+import { copy, empty, h } from "../ui.js";
 
 const STUDIO = "https://studio.youtube.com";
 
-export async function render(root) {
+export async function render(root, params) {
   let brandName = "", email = "";
   async function draw() {
-    const [s, ap] = await Promise.all([get("/api/autopilot/setup"), get("/api/autopilot")]);
+    const meta = await listChannels();
+    const ch = pickChannel(meta.channels, params);
+    if (!ch) {
+      root.replaceChildren(empty("Connect a YouTube channel first", "Each channel has its own setup guide. Connect one (new or old), choose its niche, then follow the steps here.",
+        meta.youtube_ready ? h("button", { class: "primary-sm", onclick: () => connectYouTube((id) => { location.hash = `#setup?channel=${id || ""}`; draw(); }) }, "+ Connect a YouTube channel")
+          : h("a", { class: "button primary-sm", href: "#accounts" }, "Set up YouTube first →")));
+      return;
+    }
+    const base = `/api/autopilot/${ch.id}`;
+    const [s, ap] = await Promise.all([get(`${base}/setup`), get(base)]);
     brandName = brandName || s.brand_name; email = email || s.email;
-    const kit = await get(`/api/autopilot/brand?name=${encodeURIComponent(brandName)}&email=${encodeURIComponent(email)}`);
+    const kit = await get(`${base}/brand?name=${encodeURIComponent(brandName)}&email=${encodeURIComponent(email)}`);
     const done = s.done;
-    const mark = (key, v = true) => async () => { await put("/api/autopilot/setup", { done: { [key]: v } }); refreshBadges(); draw(); };
+    const mark = (key, v = true) => async () => { await put(`${base}/setup`, { done: { [key]: v } }); refreshBadges(); draw(); };
     const doneBtn = (key, label = "Done ✓") => done[key]
       ? h("button", { class: "ghost sm", onclick: mark(key, false) }, "Undo")
       : h("button", { class: "primary-sm", onclick: mark(key) }, label);
@@ -22,29 +32,24 @@ export async function render(root) {
         h("div", { class: "gs-head" }, h("span", { class: "gs-num" }), h("h3", {}, title), optional ? h("span", { class: "pill" }, "optional") : null),
         h("div", { class: "gs-body stack" }, body));
 
-    // 1. niche
-    const niche = h("input", { class: "input", value: ap.config.niche, placeholder: "e.g. Instant regret moments", maxlength: 80 });
-    const saveNiche = h("button", { class: "primary-sm", onclick: async () => {
-      try { await put("/api/autopilot", { niche: niche.value.trim() }); toast("Niche saved"); draw(); } catch (e) { toast(e.message); }
-    } }, "Save");
-
-    // 2. channel
-    const pick = (v) => async () => { await put("/api/autopilot/setup", { channel: v }); refreshBadges(); draw(); };
+    const reload = () => { brandName = ""; draw(); };
+    const pick = (v) => async () => { await put(`${base}/setup`, { channel: v }); refreshBadges(); draw(); };
 
     // branding
     const nameIn = h("input", { class: "input", value: brandName || kit.name, maxlength: 80 });
     const emailIn = h("input", { class: "input", type: "email", value: email, placeholder: "Optional: an email for the description", maxlength: 120 });
     const refresh = h("button", { class: "ghost sm", onclick: async () => {
       brandName = nameIn.value.trim(); email = emailIn.value.trim();  // name is typed in the Brand step
-      await put("/api/autopilot/setup", { brand_name: brandName, email }); draw();
+      await put(`${base}/setup`, { brand_name: brandName, email }); draw();
     } }, "Update description");
 
     const steps = [
-      step("niche", "Pick your niche", [
+      step("niche", "Pick the channel's niche", [
         h("p", {}, "The single most important choice. Ranking videos are one of the most viral formats on Shorts: a topic, then 4 to 6 viral clips about it, counted down."),
-        h("p", { class: "muted small" }, "Pick something with endless short clips on TikTok and Shorts. You can change it later."),
-        h("div", { class: "chips" }, ap.niches.map((n) => h("button", { type: "button", class: "chip", onclick: () => { niche.value = n; } }, n))),
-        h("div", { class: "row" }, niche, saveNiche)]),
+        ap.config.niche ? h("p", {}, h("b", {}, ch.niche_name), " · ", ap.config.theme || h("span", { class: "warn-text" }, "say what it's about"))
+          : h("p", { class: "muted small" }, "Not chosen yet."),
+        h("p", { class: "muted small" }, "Pick a subject with endless short clips on TikTok and Shorts. You can change it later."),
+        h("button", { class: done.niche ? "ghost sm" : "primary-sm", onclick: () => nichePicker(ch, meta, reload) }, done.niche ? "Change niche" : "Choose niche")]),
 
       step("channel", "Use an old channel, or start a new one?", [
         h("p", {}, "An aged channel (one you've had for years, even an empty one) is better than a brand new one: it usually gets pushed straight away and needs no warm-up."),
@@ -87,7 +92,7 @@ export async function render(root) {
         h("div", { class: "row" }, h("button", { class: "ghost sm", onclick: () => openExternal(STUDIO) }, "YouTube Studio → Customization ↗"),
           done.brand ? doneBtn("brand") : h("button", { class: "primary-sm", onclick: async () => {
             brandName = nameIn.value.trim();
-            await put("/api/autopilot/setup", { brand_name: brandName, done: { brand: true } }); refreshBadges(); draw();
+            await put(`${base}/setup`, { brand_name: brandName, done: { brand: true } }); refreshBadges(); draw();
           } }, "Done ✓"))], { disabled: !ap.config.niche }),
 
       step("description", "Write the channel description", [
@@ -97,22 +102,19 @@ export async function render(root) {
         h("p", { class: "muted small" }, "Paste it in YouTube Studio → Customization → Basic info → Description."),
         doneBtn("description", "Pasted it ✓")], { disabled: !ap.config.niche }),
 
-      step("connect", "Connect the channel to ZofaxClipping", [
-        h("p", {}, "So the Autopilot can upload your videos. In Accounts, tap YouTube and sign in to the channel (you approve it on Google's page)."),
-        done.connect ? h("p", { class: "status status-ok" }, "✓ Connected") : h("a", { class: "button primary-sm", href: "#accounts" }, "Open Accounts →")]),
-
       step("start", "Turn on the Autopilot", [
         h("p", {}, "From here it's automatic: it picks viral topics, finds the most-viewed clips, ranks them with a two-line coloured title, renders the video and posts it at good times."),
         h("p", { class: "muted small" }, "Keep “Check videos before posting” on at first: you'll approve each video in Review, and can edit any of them in the video editor."),
-        h("a", { class: "button primary-sm", href: "#home" }, done.start ? "Open Autopilot →" : "Go to the Autopilot →")], { optional: true }),
+        h("a", { class: "button primary-sm", href: `#home?channel=${ch.id}` }, done.start ? "Open Autopilot →" : "Go to the Autopilot →")], { optional: true }),
     ].filter(Boolean);
 
     let i = 0;
     const numbered = steps.map((el) => { el.querySelector(".gs-num").textContent = el.classList.contains("done") ? "✓" : String(++i); return el; });
     root.replaceChildren(
+      channelSwitcher(meta.channels, ch.id, "#setup?") || "",
       h("section", { class: "card" },
-        h("div", { class: "card-head" }, h("div", {}, h("h2", {}, "Set up your ranking channel"),
-          h("div", { class: "muted small" }, "You do these once (about 2 days for a new channel). Then the Autopilot does everything else.")),
+        h("div", { class: "card-head" }, h("div", {}, h("h2", {}, `Set up ${ch.name}`),
+          h("div", { class: "muted small" }, "You do these once per channel (about 2 days for a new one). Then the Autopilot does everything else.")),
           h("span", { class: "muted" }, `${total - left} of ${total} done`)),
         h("div", { class: "progress" }, h("div", { class: "progress-fill", style: { width: `${(total - left) / total * 100}%` } }))),
       h("ol", { class: "guide" }, numbered),

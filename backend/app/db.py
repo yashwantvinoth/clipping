@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS topics (
   note TEXT, created REAL, updated REAL, started REAL, made REAL
 );
 
+CREATE TABLE IF NOT EXISTS ap_channels (account_id INTEGER PRIMARY KEY, config TEXT, created REAL);
+
 CREATE TABLE IF NOT EXISTS used_media (remote_id TEXT PRIMARY KEY, topic_id INTEGER, at REAL);
 
 CREATE TABLE IF NOT EXISTS earnings (
@@ -82,6 +84,7 @@ MIGRATIONS = {
     "sources": {"backfill": "TEXT", "permission": "TEXT"},
     "clips": {"credit_name": "TEXT", "credit_url": "TEXT"},
     "posts": {"avd": "REAL", "avd_pct": "REAL", "swipe_pct": "REAL"},
+    "topics": {"account_id": "INTEGER"},
 }
 
 JSON_COLS = {"data", "options", "account_ids", "backfill", "highlight", "links"}

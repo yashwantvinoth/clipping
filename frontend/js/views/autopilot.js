@@ -1,8 +1,10 @@
-// Autopilot: the control room for an automated ranking Shorts channel.
+// Autopilot: every connected YouTube channel runs on its own, in its own niche.
+// #home lists the channels; #home?channel=<id> is one channel's control room.
 import { del, get, patch, post, put, withToken } from "../api.js";
 import { refreshBadges } from "../app.js";
+import { connectYouTube, listChannels, nichePicker } from "../channels.js";
 import { clippingSummary, failedJob, jobProgress, pauseAllButton } from "../progress.js";
-import { avatar, badge, confirmBox, field, h, num, toast, toggle, when } from "../ui.js";
+import { avatar, badge, confirmBox, empty, field, h, num, toast, toggle, when } from "../ui.js";
 
 // A topic title as it appears on the video: two lines, key words in colour.
 export function titleView(title, highlight = [], cls = "") {
@@ -11,15 +13,104 @@ export function titleView(title, highlight = [], cls = "") {
     h("div", {}, line.split(" ").flatMap((w, i) => [i ? " " : "", marks.has(w.replace(/\W/g, "").toLowerCase()) ? h("span", { class: "hl" }, w) : w]))));
 }
 
+const go = (hash) => { location.hash = hash; };
+
 export async function render(root, params) {
-  let timer, editing = false;
-  const open = {};  // which foldable sections are open, kept across refreshes
+  const aid = Number(params.get("channel")) || null;
   const sharedLink = params.get("link");
+  if (!aid) return renderList(root, sharedLink);
+  return renderChannel(root, aid, sharedLink);
+}
+
+// ---------------------------------------------------------------- all channels
+
+async function renderList(root, sharedLink) {
+  let timer;
+  const showList = sessionStorage.getItem("zofax.showList");  // "← All channels" with only one channel
+  sessionStorage.removeItem("zofax.showList");
+  async function draw() {
+    const meta = await listChannels();
+    const chans = meta.channels;
+    if (chans.length === 1 && !showList && !document.querySelector("#modal[open]")) {  // one channel: go straight to it
+      return go(`#home?channel=${chans[0].id}${sharedLink ? "&link=" + encodeURIComponent(sharedLink) : ""}`);
+    }
+    const connect = h("button", { class: "primary-sm", onclick: () => connectYouTube(openChannel) },
+      chans.length ? "+ Connect another channel" : "+ Connect a YouTube channel");
+    const kids = [h("section", { class: "card ap-hero is-off" },
+      h("div", { class: "ap-hero-top" },
+        h("div", { class: "grow" },
+          h("div", { class: "ap-kicker" }, "Channel autopilot"),
+          h("div", { class: "ap-state" }, chans.length ? `${chans.length} channel${chans.length > 1 ? "s" : ""}` : "No channels yet"),
+          h("p", { class: "muted small" }, "Connect as many YouTube channels as you like, on one Google account or several. "
+            + "Each one gets its own niche, topics and schedule, and runs by itself."))),
+      h("div", { class: "row" }, meta.youtube_ready ? connect : h("a", { class: "button primary-sm", href: "#accounts" }, "Set up YouTube first →")))];
+    if (sharedLink) {
+      kids.push(h("div", { class: "banner" }, h("div", {}, h("b", {}, "Pick a channel "), "to add the shared clip to one of its topics.")));
+    }
+    if (!chans.length) {
+      kids.push(empty("Connect your first channel",
+        meta.youtube_ready ? "Sign in with Google and pick the channel. Then choose its niche, and the Autopilot takes it from there."
+          : "First add your free YouTube developer app keys in Accounts → YouTube → Set up (one time)."));
+    } else {
+      kids.push(h("div", { class: "channel-grid" }, chans.map((ch) => channelCard(ch, meta))));
+    }
+    if (!document.querySelector("#modal[open]")) root.replaceChildren(...kids);
+  }
+  function openChannel(id) { if (id) go(`#home?channel=${id}`); else draw(); }
+  function channelCard(ch, meta) {
+    const href = `#home?channel=${ch.id}${sharedLink ? "&link=" + encodeURIComponent(sharedLink) : ""}`;
+    const st = !ch.niche ? "Choose a niche" : !ch.enabled ? "Off" : meta.clipping_paused ? "Paused" : ch.making ? "Making a video" : "Running";
+    return h("section", { class: `card ch-card ${ch.enabled ? "is-on" : "is-off"}` },
+      h("a", { class: "ch-top", href }, avatar(ch.avatar, ch.name),
+        h("div", { class: "grow" }, h("b", { class: "ellipsis" }, ch.name),
+          h("div", { class: "muted small ellipsis" }, ch.niche ? `${ch.niche_name} · ${ch.theme || "no subject yet"}` : "No niche yet")),
+        h("span", { class: "ch-state" }, h("span", { class: "ap-dot" }), st)),
+      ch.niche ? h("div", { class: "ch-stats muted small" },
+        h("span", {}, `${ch.made_today}/${ch.per_day} today`), h("span", {}, `${ch.queued} topics`),
+        ch.to_review ? h("a", { class: "accent", href: "#queue" }, `${ch.to_review} to check`) : null,
+        ch.setup_left ? h("a", { href: `#setup?channel=${ch.id}` }, `Setup: ${ch.setup_left} left`) : null) : null,
+      ch.account_status === "reauth" ? h("p", { class: "small error" }, "Needs re-linking in Accounts.") : null,
+      h("div", { class: "row" },
+        ch.niche ? toggle(ch.enabled, async (v) => {
+          try { await put(`/api/autopilot/${ch.id}`, { enabled: v }); toast(`${ch.name}: autopilot ${v ? "on" : "off"}`); }
+          catch (e) { toast(e.message); }
+          refreshBadges(); draw();
+        }, ch.enabled ? "On" : "Off") : h("button", { class: "primary-sm", onclick: () => nichePicker(ch, meta, openChannel) }, "Choose niche"),
+        h("span", { class: "grow" }), h("a", { class: "button ghost sm", href }, "Open →")));
+  }
+  await draw();
+  timer = setInterval(() => { if (!document.querySelector("#modal[open]")) draw().catch(() => {}); }, 5000);
+  return () => clearInterval(timer);
+}
+
+// ---------------------------------------------------------------- one channel
+
+async function renderChannel(root, aid, sharedLink) {
+  let timer, editing = false, asked = false;
+  const open = {};  // which foldable sections are open, kept across refreshes
+  const api = `/api/autopilot/${aid}`;
 
   async function draw() {
-    const [o, accounts] = await Promise.all([get("/api/autopilot"), get("/api/accounts")]);
-    const c = o.config;
+    let o, accounts, meta;
+    try {
+      [o, accounts, meta] = await Promise.all([get(api), get("/api/accounts"), listChannels()]);
+    } catch (e) {
+      root.replaceChildren(empty("Channel not found", "It may have been unlinked.", h("a", { class: "button primary-sm", href: "#home" }, "All channels")));
+      clearInterval(timer);
+      return;
+    }
+    localStorage.setItem("zofax.channel", String(aid));
+    const c = o.config, ch = o.channel;
     const kids = [];
+    kids.push(channelBar(ch, meta));
+    if (!c.niche) {
+      kids.push(h("section", { class: "card stack" }, h("h2", {}, "Choose this channel's niche"),
+        h("p", { class: "muted" }, "The niche decides what kind of videos the Autopilot makes for this channel."),
+        h("div", { class: "row" }, h("button", { class: "primary-sm", onclick: () => nichePicker(ch, meta, () => draw()) }, "Choose niche"))));
+      if (!asked && !document.querySelector("#modal[open]")) { asked = true; nichePicker(ch, meta, () => draw()); }
+      if (!editing) root.replaceChildren(...kids);
+      return;
+    }
 
     // ---------------------------------------------------------------- hero
     const on = c.enabled;
@@ -27,18 +118,18 @@ export async function render(root, params) {
     kids.push(h("section", { class: `card ap-hero ${on ? "is-on" : "is-off"}` },
       h("div", { class: "ap-hero-top" },
         h("div", { class: "grow" },
-          h("div", { class: "ap-kicker" }, "Ranking channel autopilot"),
+          h("div", { class: "ap-kicker" }, `${ch.niche_name} · ${c.theme}`),
           h("div", { class: "ap-state", role: "status" }, h("span", { class: "ap-dot" }), st),
-          h("p", { class: "muted small" }, on ? (o.status.message || "Starting…")
+          h("p", { class: "muted small" }, on ? (ch.status || "Starting…")
             : "Finds a viral topic, collects the best clips, ranks them, renders the video and posts it. All on your PC.")),
         h("div", { class: "ap-switch" }, toggle(on, async (v) => {
-          try { await put("/api/autopilot", { enabled: v }); toast(v ? "Autopilot on. It starts the first video now." : "Autopilot off"); }
+          try { await put(api, { enabled: v }); toast(v ? "Autopilot on. It starts the first video now." : "Autopilot off"); }
           catch (e) { toast(e.message); }
           refreshBadges(); draw();
         }, on ? "On" : "Off"))),
       h("div", { class: "ap-review" },
         toggle(c.review, async (v) => {
-          await put("/api/autopilot", { review: v });
+          await put(api, { review: v });
           toast(v ? "You'll check each video in Review before it's posted" : "Videos will post by themselves on the smart schedule");
           draw();
         }, "Check videos before posting"),
@@ -51,14 +142,14 @@ export async function render(root, params) {
         tile("Topics ready", num(o.queued.length)))));
 
     if (!o.setup.ready) {
-      kids.push(h("a", { class: "banner warn", href: "#setup" },
-        h("div", {}, h("b", {}, "Set up and warm up your channel first. "),
-          `${o.setup.left} step${o.setup.left === 1 ? "" : "s"} left: niche, warm-up, branding and connecting it. Takes about 2 days for a new channel.`),
+      kids.push(h("a", { class: "banner warn", href: `#setup?channel=${aid}` },
+        h("div", {}, h("b", {}, "Set up and warm up this channel first. "),
+          `${o.setup.left} step${o.setup.left === 1 ? "" : "s"} left: warm-up, branding and description. Takes about 2 days for a new channel.`),
         h("span", {}, "Open guide →")));
     }
-    if (!accounts.some((a) => a.platform === "youtube")) {
-      kids.push(h("a", { class: "banner danger", href: "#accounts" }, h("div", {}, h("b", {}, "No YouTube channel connected. "),
-        "The Autopilot needs one to post to."), h("span", {}, "Connect →")));
+    if (ch.account_status === "reauth") {
+      kids.push(h("a", { class: "banner danger", href: "#accounts" }, h("div", {}, h("b", {}, "This channel needs re-linking. "),
+        "YouTube access expired, so nothing can be posted."), h("span", {}, "Accounts →")));
     }
 
     // ---------------------------------------------------------------- making now
@@ -77,7 +168,7 @@ export async function render(root, params) {
     }
 
     // ---------------------------------------------------------------- plan
-    kids.push(planCard(o, accounts));
+    kids.push(planCard(o, accounts, meta));
 
     // ---------------------------------------------------------------- topics
     kids.push(topicsCard(o));
@@ -85,7 +176,7 @@ export async function render(root, params) {
     // ---------------------------------------------------------------- recent + upcoming
     kids.push(h("div", { class: "two-col" },
       h("section", { class: "card" },
-        h("div", { class: "card-head" }, h("h2", {}, "Recently made"), h("a", { class: "link", href: "#perf" }, "Performance")),
+        h("div", { class: "card-head" }, h("h2", {}, "Recently made"), h("a", { class: "link", href: `#perf?channel=${aid}` }, "Performance")),
         o.recent.length ? h("ul", { class: "list" }, o.recent.map(recentRow)) : h("p", { class: "muted" }, "Nothing yet.")),
       h("section", { class: "card" },
         h("div", { class: "card-head" }, h("h2", {}, "Up next"), h("a", { href: "#queue?tab=scheduled", class: "link" }, "All")),
@@ -98,46 +189,58 @@ export async function render(root, params) {
     if (!editing) root.replaceChildren(...kids);
   }
 
+  function channelBar(ch, meta) {
+    const others = meta.channels.filter((x) => x.id !== aid);
+    return h("div", { class: "ch-bar" },
+      h("a", { class: "link small", href: "#home", onclick: () => sessionStorage.setItem("zofax.showList", "1") }, "← All channels"),
+      h("div", { class: "row ch-bar-me" }, avatar(ch.avatar, ch.name), h("b", { class: "ellipsis" }, ch.name),
+        ch.niche ? h("button", { class: "chip", title: "Change niche", onclick: () => nichePicker(ch, meta, () => draw()) }, ch.niche_name, " ✎") : null),
+      others.length ? h("select", { class: "input sm", "aria-label": "Switch channel", onchange: (e) => go(`#home?channel=${e.target.value}`) },
+        h("option", { value: aid, selected: true }, "Switch channel…"), others.map((x) => h("option", { value: x.id }, x.name))) : null,
+      h("button", { class: "ghost sm", onclick: () => connectYouTube((id) => id && go(`#home?channel=${id}`)) }, "+ Channel"));
+  }
   function tile(label, value, href, cls = "") {
     return h(href ? "a" : "div", { class: `tile ${cls}`, href }, h("span", { class: "tile-value" }, value), h("span", { class: "tile-label" }, label));
   }
 
-  function planCard(o, accounts) {
+  function planCard(o, accounts, meta) {
     const c = o.config;
     const val = { ...c };
-    const niche = h("input", { class: "input", value: c.niche, maxlength: 80, placeholder: "e.g. Instant regret moments",
-      onfocus: () => (editing = true), onblur: () => (editing = false), oninput: () => (val.niche = niche.value) });
+    const niche = h("input", { class: "input", value: c.theme, maxlength: 80, placeholder: "e.g. Instant regret moments",
+      onfocus: () => (editing = true), onblur: () => (editing = false), oninput: () => (val.theme = niche.value) });
     const sel = (key, opts, fmt) => h("select", { class: "input", onchange: (e) => { val[key] = Number(e.target.value); editing = true; } },
       opts.map((x) => h("option", { value: x, selected: Number(c[key]) === x }, fmt(x))));
-    const chosen = new Set(c.account_ids.length ? c.account_ids : o.accounts);
-    const chips = h("div", { class: "chips" }, accounts.length ? accounts.map((a) => {
+    const chosen = new Set(c.also_post);
+    const extra = accounts.filter((a) => a.platform !== "youtube");
+    const chips = h("div", { class: "chips" }, extra.length ? extra.map((a) => {
       const chip = h("button", { type: "button", class: "chip" + (chosen.has(a.id) ? " on" : ""), onclick: () => {
         chosen.has(a.id) ? chosen.delete(a.id) : chosen.add(a.id); chip.classList.toggle("on"); editing = true;
       } }, avatar(a.avatar, a.name), h("span", {}, a.name), badge(a.platform));
       return chip;
-    }) : h("a", { class: "link small", href: "#accounts" }, "Connect your channel →"));
+    }) : h("a", { class: "link small", href: "#accounts" }, "Link TikTok or Instagram in Accounts →"));
     const tags = h("input", { class: "input", value: c.hashtags, maxlength: 300, onfocus: () => (editing = true), onblur: () => (editing = false),
       oninput: () => (val.hashtags = tags.value) });
     const save = h("button", { class: "primary-sm", onclick: async () => {
       save.disabled = true;
       try {
-        await put("/api/autopilot", { niche: val.niche.trim(), per_day: val.per_day, clips: val.clips, clip_seconds: val.clip_seconds,
-          hashtags: val.hashtags, account_ids: [...chosen] });
+        await put(api, { theme: val.theme.trim(), per_day: val.per_day, clips: val.clips, clip_seconds: val.clip_seconds,
+          hashtags: val.hashtags, also_post: [...chosen] });
         toast("Saved"); editing = false; draw();
       } catch (e) { toast(e.message); }
       save.disabled = false;
     } }, "Save plan");
-    return h("details", { class: "card ap-plan", open: open.plan ?? !c.niche, ontoggle: (e) => (open.plan = e.target.open) },
-      h("summary", { class: "card-head" }, h("h2", {}, "Your channel's plan"),
-        h("span", { class: "muted small" }, c.niche ? `${c.niche} · ${c.per_day}/day · ${c.clips} clips` : "Pick a niche to start")),
+    return h("details", { class: "card ap-plan", open: open.plan ?? !c.theme, ontoggle: (e) => (open.plan = e.target.open) },
+      h("summary", { class: "card-head" }, h("h2", {}, "This channel's plan"),
+        h("span", { class: "muted small" }, `${c.theme || "No subject"} · ${c.per_day}/day · ${c.clips} clips`)),
       h("div", { class: "stack" },
-        field("Niche", niche, "What every video is about. Pick one with lots of viral short clips."),
-        h("div", { class: "chips" }, o.niches.map((n) => h("button", { type: "button", class: "chip", onclick: () => { niche.value = n; val.niche = n; editing = true; } }, n))),
+        field(meta.niches[c.niche].theme_label, niche, "What every video is about. Pick something with lots of viral short clips."),
+        h("div", { class: "chips" }, meta.themes.map((n) => h("button", { type: "button", class: "chip", onclick: () => { niche.value = n; val.theme = n; editing = true; } }, n))),
         h("div", { class: "grid-3" },
           field("Videos per day", sel("per_day", [1, 2, 3, 4, 5], (x) => `${x} a day`)),
           field("Clips per video", sel("clips", [4, 5, 6], (x) => `${x} clips${x === 5 ? " (best)" : ""}`), "4 to 6 works best."),
           field("Each clip plays", sel("clip_seconds", [4, 5, 7, 10], (x) => `up to ${x}s`), "Short keeps people watching.")),
-        h("div", { class: "field" }, h("span", { class: "field-label" }, "Post to"), chips),
+        h("div", { class: "field" }, h("span", { class: "field-label" }, "Also post to (optional)"), chips,
+          h("span", { class: "hint" }, "Videos always go to this YouTube channel. Pick TikTok or Instagram accounts to post the same videos there too.")),
         field("Hashtags", tags),
         h("div", { class: "row end" }, save)));
   }
@@ -153,7 +256,7 @@ export async function render(root, params) {
       if (title.value.trim().length < 3) return toast("Write a topic first");
       add.disabled = true;
       try {
-        await post("/api/autopilot/topics", { title: title.value.trim(), highlight: hl.value.trim() ? [hl.value.trim()] : null,
+        await post(`${api}/topics`, { title: title.value.trim(), highlight: hl.value.trim() ? [hl.value.trim()] : null,
           links: links.value.split(/\s+/).filter((u) => /^https?:\/\//.test(u)) });
         toast("Added to the front of the queue"); editing = false; draw();
       } catch (e) { toast(e.message); }
@@ -161,7 +264,7 @@ export async function render(root, params) {
     } }, "Add topic");
     const gen = h("button", { class: "ghost sm", onclick: async () => {
       gen.disabled = true; gen.textContent = "Thinking…";
-      try { const r = await post("/api/autopilot/topics/generate"); toast(`Added ${r.added} topics`); draw(); }
+      try { const r = await post(`${api}/topics/generate`); toast(`Added ${r.added} topics`); draw(); }
       catch (e) { toast(e.message); gen.disabled = false; gen.textContent = "✨ Suggest topics"; }
     } }, "✨ Suggest topics");
     return h("section", { class: "card", id: "topics" },
@@ -203,7 +306,7 @@ export async function render(root, params) {
         const ok = await confirmBox("Put this topic back in the queue to try again?", "Try again");
         if (!ok) return;
         await del(`/api/autopilot/topics/${t.id}`);
-        await post("/api/autopilot/topics", { title: t.title_line, highlight: t.highlight, links: t.links }).catch((e) => toast(e.message));
+        await post(`${api}/topics`, { title: t.title_line, highlight: t.highlight, links: t.links }).catch((e) => toast(e.message));
         draw();
       } }, "↻") : null);
   }

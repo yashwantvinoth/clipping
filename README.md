@@ -1,9 +1,13 @@
 # ZofaxClipping
 
-An autopilot for a **ranking Shorts channel**. Ranking videos (“Ranking funniest instant regret moments”) take
-4 to 6 viral short clips about one topic and count them down. You set up and warm up the channel once, connect it,
-and ZofaxClipping does the rest on your PC: it picks topics, finds the most-viewed clips, renders the countdown video
-and posts it to **YouTube Shorts** on a smart schedule.
+An autopilot for **YouTube Shorts channels**. Connect as many channels as you like (on different Google accounts, or
+several brand channels on one) and choose a **niche** for each. Each channel then runs on its own, with its own topics,
+schedule and setup checklist.
+
+The niche list has one entry for now, **Ranking videos**. Ranking videos (“Ranking funniest instant regret moments”)
+take 4 to 6 viral short clips about one topic and count them down. You set up and warm up the channel once, and
+ZofaxClipping does the rest on your PC: it picks topics, finds the most-viewed clips, renders the countdown video
+and posts it to the channel on a smart schedule. More niches will be added later (`NICHES` in `backend/app/autopilot.py`).
 
 - **Windows app:** the engine plus the full dashboard. Runs in the tray so it keeps working.
 - **iPhone app:** the same dashboard as a home-screen app, from anywhere.
@@ -12,7 +16,8 @@ and posts it to **YouTube Shorts** on a smart schedule.
 
 | | |
 |---|---|
-| **Setup guide** | Step by step: pick a niche, aged or new channel, a 2-day warm-up, check feature eligibility, brand the channel (name ideas, a profile-picture prompt, a ready-made description with copyright note) and connect it. |
+| **Channels** | Connect a channel (Google asks which channel each time, so brand channels on one Google account work), then choose its niche and what it's about. Every channel has its own on/off switch, review toggle, plan, topic queue and checklist. Videos can also be cross-posted to TikTok or Instagram accounts. |
+| **Setup guide** | Per channel, step by step: pick a niche, aged or new channel, a 2-day warm-up, check feature eligibility, brand the channel (name ideas, a profile-picture prompt, a ready-made description with copyright note). |
 | **Autopilot** | On/off switch, videos per day, clips per video. Keeps a topic queue (written by Claude if you add a key, built-in ideas otherwise, or your own), searches Shorts for the most-viewed clips (or uses links you give it), picks the best few seconds of each, and renders the video. |
 | **The format** | Two-line title with its key words in colour, the clip under the title, #N badge (gold for #1), a countdown list that fills in, a name for each clip and the creator credited. Opens with a strong clip and ends on the most-viewed one as #1. |
 | **Check before posting** | A toggle. On: each finished video waits in Review to be approved or edited. Off: videos go straight onto the posting schedule. |
@@ -32,8 +37,8 @@ The previous “clip whole channels” version is v2.5.0 (commit 9614040) in thi
    2. Set up phone access with free Tailscale Funnel: [docs/SETUP-PHONE.md](docs/SETUP-PHONE.md).
    3. Create your free developer apps:
       [YouTube](docs/SETUP-YOUTUBE.md) · [TikTok](docs/SETUP-TIKTOK.md) · [Instagram](docs/SETUP-INSTAGRAM.md).
-   4. Link your accounts (Accounts).
-   5. Add channels or streamers (Channels).
+   4. Connect your YouTube channels (Autopilot → Connect a channel) and choose each one's niche.
+   5. Follow each channel's setup guide, then switch its autopilot on.
 3. **On your iPhone**, open your Tailscale address in Safari → Share → **Add to Home Screen**.
 
 ### Know before you go

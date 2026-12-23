@@ -19,7 +19,9 @@ def configured() -> bool:
 def auth_url(state: str, redirect_uri: str) -> str:
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
         "client_id": settings.get("google_client_id"), "redirect_uri": redirect_uri, "response_type": "code",
-        "scope": SCOPES, "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true",
+        "scope": SCOPES, "access_type": "offline",
+        # Always show the account / channel chooser, so several channels (also on one Google account) can be linked.
+        "prompt": "select_account consent", "include_granted_scopes": "true",
         "state": state,
     })
 
