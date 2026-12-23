@@ -1111,6 +1111,11 @@ def delete_account(aid: int):
     db.execute("DELETE FROM posts WHERE account_id=? AND status='scheduled'", (aid,))
     if a.get("platform") == "youtube":
         _ap().on_channel_removed(aid)
+    # Forget the statistics read from the platform for this account (YouTube's API policies require it).
+    db.execute("DELETE FROM stats WHERE post_id IN (SELECT id FROM posts WHERE account_id=?)", (aid,))
+    db.execute("DELETE FROM account_stats WHERE account_id=?", (aid,))
+    db.execute("UPDATE posts SET views=0, likes=0, comments=0, shares=0, avd=NULL, avd_pct=NULL, swipe_pct=NULL, "
+               "stats_at=NULL WHERE account_id=?", (aid,))
     db.execute("DELETE FROM accounts WHERE id=?", (aid,))
     return {"ok": True}
 

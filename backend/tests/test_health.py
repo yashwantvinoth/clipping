@@ -38,3 +38,14 @@ def test_checkup_reports_problems_plainly(app_env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(youtube, "profile", lambda a: (_ for _ in ()).throw(RuntimeError("Token revoked.")))
     keys = {x["key"]: x for x in c.get("/api/checkup?search=false").json()["checks"]}
     assert keys[f"ch{aid}auth"]["level"] == "error" and keys[f"ch{aid}auth"]["fix"] == "#accounts"
+
+
+def test_unlinking_forgets_platform_stats(app_env):  # noqa: F811
+    c, db = app_env["client"], app_env["db"]
+    aid = db.insert("accounts", platform="youtube", remote_id="UC9", name="X", status="ok", created=time.time())
+    pid = db.insert("posts", clip_id=0, account_id=aid, platform="youtube", status="posted", views=500, likes=9)
+    db.insert("stats", post_id=pid, at=time.time(), views=500)
+    db.insert("account_stats", account_id=aid, at=time.time(), followers=40)
+    assert c.delete(f"/api/accounts/{aid}").status_code == 200
+    assert db.scalar("SELECT COUNT(*) FROM stats") == 0 and db.scalar("SELECT COUNT(*) FROM account_stats") == 0
+    assert db.one("SELECT views, likes FROM posts WHERE id=?", (pid,)) == {"views": 0, "likes": 0}
