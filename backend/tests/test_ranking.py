@@ -83,6 +83,6 @@ def test_build_ass_layers():
              "credit": None, "t0": 3, "t1": 6}]
     ass = ranking.build_ass(st, segs, "Top 5 picks", 6)
     assert "Hook,,0,0,0,," in ass and "{\\c&H001FD2FF&}5{" in ass  # highlighted word in BGR
-    assert ass.count("Badge,,") == 2 and " #2 " in ass and "First (x)" in ass
+    assert ass.count("Badge,,") == 1 and ass.count("Gold,,") == 1 and " #2 " in ass and "First (x)" in ass  # #1 is gold
     assert "HELLO" in ass  # captions for the clip without burned-in text
     assert ass.count("List,,") >= 4

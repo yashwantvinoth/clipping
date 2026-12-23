@@ -9,6 +9,7 @@ const STEPS = [
   ["render", "Make clips"],
 ];
 const RANK_STEPS = [["find", "Prepare clips"], ["render", "Render ranking"]];
+const GATHER_STEPS = [["find", "Find viral clips"], ["download", "Download clips"]];
 const ORDER = STEPS.map(([k]) => k);
 
 export function secs(s) {
@@ -38,17 +39,18 @@ function statusLine(j) {
 
 export function jobProgress(j, { onChange = () => {}, compact = false } = {}) {
   const isRank = j.options?.kind === "ranking";
-  const steps_ = isRank ? RANK_STEPS : STEPS;
+  const isGather = j.options?.kind === "ap_gather";
+  const steps_ = isRank ? RANK_STEPS : isGather ? GATHER_STEPS : STEPS;
   const at = stepIndex(j, steps_.map(([k]) => k));
   const paused = j.status === "paused";
   const queued = j.status === "queued";
   const pct = Math.round((j.progress || 0) * 100);
   const madeClips = (j.clips || []).length;
 
-  const steps = h("ol", { class: "job-steps" + (compact ? " compact" : "") + (isRank ? " two" : "") }, steps_.map(([key, label], i) => {
+  const steps = h("ol", { class: "job-steps" + (compact ? " compact" : "") + (isRank || isGather ? " two" : "") }, steps_.map(([key, label], i) => {
     const state = i < at ? "done" : i === at ? (paused || queued ? "held" : "now") : "todo";
     let sub = "";
-    if (key === "render" && j.clips_total && !isRank) sub = `${madeClips}/${j.clips_total}`;
+    if (key === "render" && j.clips_total && !isRank && !isGather) sub = `${madeClips}/${j.clips_total}`;
     if (key === "render" && isRank && j.options?.segments) sub = `${j.options.segments} clips`;
     return h("li", { class: `job-step ${state}` },
       h("span", { class: "job-step-dot" }, state === "done" ? "✓" : String(i + 1)),
@@ -75,7 +77,7 @@ export function jobProgress(j, { onChange = () => {}, compact = false } = {}) {
   }
   const stopBtn = h("button", { type: "button", class: "ghost sm danger-text" }, "Stop");
   stopBtn.onclick = busy(stopBtn, async () => {
-    if (!(await confirmBox("Stop clipping this video and delete what's been made so far?", "Stop", true))) return;
+    if (!(await confirmBox(isGather || isRank ? "Stop making this video and delete what's been made so far?" : "Stop clipping this video and delete what's been made so far?", "Stop", true))) return;
     await del(`/api/jobs/${j.id}`); toast("Stopped");
   });
 
@@ -83,7 +85,7 @@ export function jobProgress(j, { onChange = () => {}, compact = false } = {}) {
     h("div", { class: "job-top" },
       j.thumbnail && !compact ? h("img", { class: "thumb-wide", src: j.thumbnail, alt: "", referrerpolicy: "no-referrer" }) : null,
       h("div", { class: "grow" },
-        h("b", { class: "ellipsis" }, (isRank ? "🏆 " : j.options?.ranking_auto ? "🏆 Clips for: " : "") + (j.title || j.url)),
+        h("b", { class: "ellipsis" }, (isRank ? "🏆 Rendering: " : isGather ? "🔎 Clips for: " : j.options?.ranking_auto ? "🏆 Clips for: " : "") + (j.title || j.url)),
         h("div", { class: "muted small" }, (j.source_name ? j.source_name + " · " : "") + statusLine(j))),
       h("span", { class: "job-pct" }, `${pct}%`)),
     h("div", { class: "progress job-bar" }, h("div", { class: "progress-fill", style: { width: `${Math.max(2, pct)}%` } })),

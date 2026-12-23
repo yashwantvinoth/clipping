@@ -24,18 +24,19 @@ MAX_SECONDS = 600
 
 # Sizes are pixels on the 1080x1920 output; positions are % of the height (top of the text / its centre).
 DEFAULT_STYLE = {
-    "fit": "fill", "bg": "#000000",
+    "fit": "framed", "bg": "#000000", "frame_top": 19, "frame_h": 62,
     "hook_on": True, "hook": "Top {n} best moments", "hook_highlight": ["{n}"],
     "font": "Archivo Black", "hook_size": 84, "hook_y": 9, "hook_hold": 0, "outline": 8,
     "text_color": "#FFFFFF", "hl_color": "#FFD21F",
-    "badge_on": True, "badge_color": "#FF8A1F",
+    "badge_on": True, "badge_color": "#FF8A1F", "gold_first": True,
     "label_on": True, "label_size": 92, "label_y": 62,
     "list_on": True, "list_size": 50, "list_y": 27,
     "captions_on": True, "caption_style": "yellow", "caption_size": 78, "caption_y": 80,
 }
-_LIMITS = {"hook_size": (30, 160), "hook_y": (2, 90), "hook_hold": (0, 60), "outline": (0, 20), "label_size": (30, 180),
+_LIMITS = {"frame_top": (0, 45), "frame_h": (35, 100), "hook_size": (30, 160), "hook_y": (2, 90), "hook_hold": (0, 60), "outline": (0, 20), "label_size": (30, 180),
            "label_y": (5, 95), "list_size": (24, 110), "list_y": (5, 90), "caption_size": (36, 130), "caption_y": (40, 95)}
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+GOLD = "#FFC21A"  # #1's badge (gold_first)
 
 
 class RankingError(ValueError):
@@ -62,7 +63,7 @@ def normalize_style(style: dict | None) -> dict:
         except (TypeError, ValueError):
             continue
         out[k] = v
-    if out["fit"] not in ("fill", "fit"):
+    if out["fit"] not in ("fill", "fit", "framed"):
         out["fit"] = "fill"
     if out["font"] not in FONTS:
         out["font"] = DEFAULT_STYLE["font"]
@@ -88,7 +89,13 @@ def save_style(style: dict) -> dict:
 
 
 def fill_template(text: str, n: int, title: str | None = None) -> str:
-    return (text or "").replace("{n}", str(n)).replace("{title}", (title or "").strip()[:60]).strip()
+    """Fill {n} / {title}. A line break in a hook is kept (two-line titles read faster)."""
+    t = (text or "").replace("\r", "").replace("{n}", str(n)).replace("{title}", (title or "").strip()[:60])
+    return "\n".join(ln.strip() for ln in t.split("\n") if ln.strip())[:200]
+
+
+def one_line(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
 
 
 # ---------------------------------------------------------------- library of clips to rank
@@ -97,7 +104,17 @@ def _clip_entry(job: dict, c: dict) -> dict:
     base = f"/files/{job['id']}/"
     return {"job_id": job["id"], "idx": c["index"], "title": c.get("title"), "duration": c.get("duration"),
             "score": c.get("score"), "video": base + c["video"], "thumb": base + c["thumb"],
-            "words": c.get("words") or [], "captioned": c.get("captioned", "words" not in c)}
+            "words": c.get("words") or [], "captioned": c.get("captioned", "words" not in c),
+            "credit": c.get("credit"), "best_start": c.get("start") if c.get("layout") == "source" else None,
+            "best_end": c.get("end") if c.get("layout") == "source" else None}
+
+
+def clip_entry(job_id: str, idx: int) -> dict | None:
+    job = jobs.get(job_id)
+    c = next((c for c in (job or {}).get("clips", []) if c["index"] == idx), None)
+    if not c or not (jobs.job_dir(job_id) / c["video"]).is_file():
+        return None
+    return {**_clip_entry(job, c), "credit": c.get("credit") or job.get("credit_name")}
 
 
 def library(limit: int = 40) -> list[dict]:
@@ -155,6 +172,7 @@ Style: Hook,{font},{st["hook_size"]},{text},{text},{black},&H80000000&,0,0,0,0,1
 Style: Label,{font},{st["label_size"]},{text},{text},{black},&H80000000&,0,0,0,0,100,100,0,0,1,{ow},2,5,60,60,0,1
 Style: List,{font},{st["list_size"]},{text},{text},{black},&H80000000&,0,0,0,0,100,100,0,0,1,{max(ow - 2, 3)},1,7,0,0,0,1
 Style: Badge,{font},64,&H00050505&,&H00050505&,{_ass_color(st["badge_color"])},&H00000000&,0,0,0,0,100,100,0,0,3,16,0,9,0,0,0,1
+Style: Gold,{font},64,&H00050505&,&H00050505&,{_ass_color(GOLD)},&H00000000&,0,0,0,0,100,100,0,0,3,16,0,9,0,0,0,1
 {cap_style_line(font, st["caption_size"], cap_margin, st["caption_style"])}
 Style: Credit,DejaVu Sans,34,&H30FFFFFF&,&H30FFFFFF&,&H60000000&,&H00000000&,-1,0,0,0,100,100,0,0,1,3,0,2,60,60,60,1
 
@@ -163,13 +181,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     ev = []
     if st["hook_on"] and hook:
-        marks = {re.sub(r"\W", "", w).lower() for w in st["hook_highlight"]}
-        words = []
-        for w in _esc(hook).split(" "):
-            words.append(f"{{\\c{hl}}}{w}{{\\c{text}}}" if re.sub(r"\W", "", w).lower() in marks and w else w)
+        marks = {m for w in st["hook_highlight"] for m in (re.sub(r"\W", "", x).lower() for x in str(w).split()) if m}
+        lines = []
+        for line in hook.split("\n"):
+            words = []
+            for w in _esc(line).split(" "):
+                words.append(f"{{\\c{hl}}}{w}{{\\c{text}}}" if re.sub(r"\W", "", w).lower() in marks and w else w)
+            lines.append(" ".join(words))
         end = min(st["hook_hold"], total) if st["hook_hold"] else total
         y = int(OUT_H * st["hook_y"] / 100)
-        ev.append(f"Dialogue: 3,{_ts(0)},{_ts(end)},Hook,,0,0,0,,{{\\an8\\pos({OUT_W // 2},{y})\\fad(200,250)}}{' '.join(words)}")
+        joined = "\\N".join(lines)
+        ev.append(f"Dialogue: 3,{_ts(0)},{_ts(end)},Hook,,0,0,0,,{{\\an8\\pos({OUT_W // 2},{y})\\fad(200,250)}}{joined}")
     n_ranks = max((s["rank"] for s in segs), default=0)
     lh = int(st["list_size"] * 1.32)
     y0 = int(OUT_H * st["list_y"] / 100)
@@ -177,7 +199,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for s in segs:
         t0, t1, r = s["t0"], s["t1"], s["rank"]
         if st["badge_on"]:
-            ev.append(f"Dialogue: 4,{_ts(t0)},{_ts(t1)},Badge,,0,0,0,,{{\\an9\\pos({OUT_W - 44},60){pop}}} #{r} ")
+            bs = "Gold" if r == 1 and st["gold_first"] else "Badge"
+            ev.append(f"Dialogue: 4,{_ts(t0)},{_ts(t1)},{bs},,0,0,0,,{{\\an9\\pos({OUT_W - 44},60){pop}}} #{r} ")
         if st["label_on"] and s.get("label"):
             y = int(OUT_H * st["label_y"] / 100)
             ev.append(f"Dialogue: 2,{_ts(t0)},{_ts(t1)},Label,,0,0,0,,{{\\an5\\pos({OUT_W // 2},{y}){pop}}}{_esc(s['label'])}")
@@ -227,7 +250,8 @@ def resolve_segments(raw: list[dict]) -> list[dict]:
         segs.append({"path": path, "start": start, "end": end, "rank": max(1, min(rank, 99)),
                      "label": str(r.get("label") if r.get("label") is not None else clip.get("title") or "")[:120],
                      "words": clip.get("words") or [], "captioned": bool(clip.get("captioned", "words" not in clip)),
-                     "credit": job.get("credit_name"), "credit_url": job.get("credit_url")})
+                     "credit": clip.get("credit") or job.get("credit_name"),
+                     "credit_url": clip.get("credit_url") or job.get("credit_url")})
     t = 0.0
     for s in segs:
         s["t0"], s["t1"] = t, t + (s["end"] - s["start"])
@@ -257,6 +281,11 @@ def ffmpeg_cmd(segs: list[dict], style: dict) -> list[str]:
             idx += 1
         if style["fit"] == "fill":
             fit = f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H}"
+        elif style["fit"] == "framed":  # the clip sits under the title, with space above and below
+            fh = int(OUT_H * style["frame_h"] / 100) // 2 * 2
+            top = int(OUT_H * style["frame_top"] / 100)
+            fit = (f"scale={OUT_W}:{fh}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,"
+                   f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:'min({top},oh-ih)':color={_hex_ffmpeg(style['bg'])}")
         else:
             fit = (f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease,"
                    f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2:color={_hex_ffmpeg(style['bg'])}")
@@ -308,7 +337,7 @@ def run_job(job_id: str, options: dict) -> None:
     order = sorted(segs, key=lambda s: s["rank"])
     listing = "\n".join(f"#{s['rank']} {s['label']}" for s in order if s.get("label"))
     creators = list(dict.fromkeys(s["credit"] for s in segs if s.get("credit")))
-    title = hook or f"Top {n}"
+    title = one_line(hook) or f"Top {n}"
     clip = {"index": 1, "title": title, "text": listing, "start": 0, "end": round(total, 2), "duration": round(total, 1),
             "score": None, "layout": "ranking", "caption": f"{title}\n\n{listing}".strip(),
             "video": "clip01.mp4", "thumb": "clip01.jpg", "words": [], "captioned": True}
@@ -319,16 +348,17 @@ def run_job(job_id: str, options: dict) -> None:
 
 # ---------------------------------------------------------------- create
 
-def create(spec: dict, account_ids: list[int] | None = None, auto_post: bool = False, source_id: int | None = None) -> dict:
+def create(spec: dict, account_ids: list[int] | None = None, auto_post: bool = False, source_id: int | None = None,
+           extra: dict | None = None) -> dict:
     segs = resolve_segments(spec.get("segments") or [])  # validate now so mistakes show up straight away
     n = max(s["rank"] for s in segs)
     style = normalize_style(spec.get("style"))
     hook = fill_template(spec.get("hook") if spec.get("hook") is not None else style["hook"], n, spec.get("title"))
-    job = jobs.create(f"ranking:{hook or 'Top ' + str(n)}", {
-        "kind": "ranking", "spec": {**spec, "style": style}, "account_ids": account_ids or [],
+    job = jobs.create(f"ranking:{one_line(hook) or 'Top ' + str(n)}", {
+        **(extra or {}), "kind": "ranking", "spec": {**spec, "style": style}, "account_ids": account_ids or [],
         "auto_post": bool(auto_post and account_ids), "source_id": source_id,
         "clips": len(segs), "captions": style["captions_on"]})
-    jobs.update(job["id"], title=hook or f"Top {n}")
+    jobs.update(job["id"], title=one_line(hook) or f"Top {n}")
     return jobs.get(job["id"])
 
 

@@ -154,6 +154,9 @@ def overview():
     o["failed"] = [public_job(j) for j in jobs.list_jobs() if j["status"] == "error"
                    and j["created"] > time.time() - 3 * 86400][:5]
     o["unread_notifications"] = db.scalar("SELECT COUNT(*) FROM notifications WHERE read=0")
+    from . import autopilot
+    o["autopilot_on"] = autopilot.cfg()["enabled"]
+    o["setup_left"] = autopilot.setup_view()["left"]
     return o
 
 
@@ -293,6 +296,7 @@ class RankingIn(BaseModel):
     style: dict = {}
     account_ids: list[int] = []
     auto_post: bool = False
+    replaces_clip: int | None = None  # re-rendering a video from Review ("Edit in studio")
 
 
 class AutoRankingIn(BaseModel):
@@ -328,14 +332,38 @@ def save_ranking_style(style: dict = Body(..., embed=True)):
 @app.post("/api/rankings", dependencies=auth)
 def create_ranking(body: RankingIn):
     from . import ranking
+    extra, accts, auto = {}, body.account_ids, body.auto_post
+    if body.replaces_clip:
+        old = db.one("SELECT * FROM clips WHERE id=?", (body.replaces_clip,))
+        if not old:
+            raise HTTPException(404, "The video you were editing is gone")
+        old_job = jobs.get(old["job_id"]) or {}
+        oo = old_job.get("options") or {}
+        extra = {"replaces_clip": old["id"], "topic_id": oo.get("topic_id"), "hashtags": oo.get("hashtags"),
+                 "autopilot": oo.get("autopilot")}
+        accts, auto = old.get("account_ids") or oo.get("account_ids") or [], False  # edited videos go back to Review
     try:
         job = ranking.create({"segments": [s.model_dump() for s in body.segments], "hook": body.hook, "style": body.style},
-                             account_ids=body.account_ids, auto_post=body.auto_post)
+                             account_ids=accts, auto_post=auto, extra=extra)
     except ranking.RankingError as e:
         raise ValueError(str(e)) from e
     db.log(f"Started rendering the ranking video “{job.get('title')}” ({len(body.segments)} clips).", kind="job",
            actor="you", ref=f"job:{job['id']}")
     return public_job(job)
+
+
+@app.get("/api/rankings/{job_id}/spec", dependencies=auth)
+def ranking_spec(job_id: str):
+    """What a rendered ranking was made from, so it can be opened and changed in the studio."""
+    job = jobs.get(job_id)
+    spec = ((job or {}).get("options") or {}).get("spec")
+    if not job or not spec:
+        raise HTTPException(404, "This video can't be opened in the studio")
+    from . import ranking
+    clip_id = db.scalar("SELECT id FROM clips WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,))
+    clips = [ranking.clip_entry(sg["job_id"], int(sg["idx"])) for sg in spec.get("segments") or []]
+    return {"spec": spec, "clip_id": clip_id, "title": job.get("title"), "clips": clips,
+            "clip_status": db.scalar("SELECT status FROM clips WHERE id=?", (clip_id,)) if clip_id else None}
 
 
 @app.post("/api/rankings/auto", dependencies=auth)
@@ -361,6 +389,9 @@ def retry_job(job_id: str):
     vid = (job.get("options") or {}).get("video_id")
     if vid:
         db.update("videos", vid, status="processing", note=None, updated=time.time())
+    tid = (job.get("options") or {}).get("topic_id")
+    if tid:
+        db.update("topics", tid, status="making", note=None, updated=time.time())
     db.log(f"Retrying “{job.get('title') or job.get('url')}”.", kind="job", actor="you", ref=f"job:{job_id}")
     return public_job(jobs.get(job_id))
 
@@ -383,9 +414,150 @@ def delete_job(job_id: str):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- ranking-channel autopilot
+
+class AutopilotIn(BaseModel):
+    enabled: bool | None = None
+    review: bool | None = None
+    niche: str | None = Field(None, max_length=80)
+    per_day: int | None = Field(None, ge=1, le=10)
+    clips: int | None = Field(None, ge=4, le=6)
+    clip_seconds: float | None = Field(None, ge=3, le=20)
+    account_ids: list[int] | None = None
+    hashtags: str | None = Field(None, max_length=300)
+
+
+class TopicIn(BaseModel):
+    title: str = Field(..., min_length=3, max_length=90)
+    highlight: list[str] | None = None
+    links: list[str] | None = None
+    query: str | None = Field(None, max_length=120)
+
+
+class TopicPatch(BaseModel):
+    title: str | None = Field(None, min_length=3, max_length=90)
+    highlight: list[str] | None = None
+    links: list[str] | None = None
+    query: str | None = Field(None, max_length=120)
+
+
+def _autopilot_view() -> dict:
+    from . import autopilot
+    o = autopilot.overview()
+    o["making"] = [public_job(j) for j in o["making"]]
+    o["failed"] = [public_job(j) for j in jobs.list_jobs() if j["status"] == "error"
+                   and (j.get("options") or {}).get("topic_id") and j["created"] > time.time() - 3 * 86400][:5]
+    o["clipping_paused"] = jobs.all_paused()
+    o["upcoming"] = _posts("p.status IN ('scheduled','posting','processing')", (), "p.scheduled_at ASC", 5)
+    return o
+
+
+@app.get("/api/autopilot", dependencies=auth)
+def autopilot_get():
+    return _autopilot_view()
+
+
+@app.put("/api/autopilot", dependencies=auth)
+def autopilot_put(body: AutopilotIn):
+    from . import autopilot
+    vals = {f"ap_{k}": v for k, v in body.model_dump(exclude_none=True).items()}
+    if body.enabled:
+        if not autopilot.account_ids() and not body.account_ids:
+            raise ValueError("Connect your YouTube channel first (Accounts), then turn the autopilot on.")
+        if not (body.niche or autopilot.cfg()["niche"]):
+            raise ValueError("Pick your niche first, so the autopilot knows what to make.")
+    if "ap_account_ids" in vals:
+        vals["ap_account_ids"] = [str(i) for i in vals["ap_account_ids"]]
+    before = autopilot.cfg()
+    settings.set_many(vals)
+    after = autopilot.cfg()
+    if before["enabled"] != after["enabled"]:
+        db.log("Turned the autopilot on." if after["enabled"] else "Turned the autopilot off.", kind="automation", actor="you")
+        if after["enabled"]:
+            threading.Thread(target=autopilot.tick, daemon=True).start()
+    if before["review"] != after["review"]:
+        db.log("Videos are now checked in Review before posting." if after["review"]
+               else "Videos now post automatically (no review).", kind="automation", actor="you")
+    if before["niche"] != after["niche"] and after["niche"]:
+        db.log(f"Set the niche to “{after['niche']}”.", kind="automation", actor="you")
+    return _autopilot_view()
+
+
+@app.get("/api/autopilot/setup", dependencies=auth)
+def autopilot_setup():
+    from . import autopilot
+    return autopilot.setup_view()
+
+
+@app.put("/api/autopilot/setup", dependencies=auth)
+def autopilot_setup_put(body: dict = Body(...)):
+    from . import autopilot
+    return autopilot.save_setup(body)
+
+
+@app.get("/api/autopilot/brand", dependencies=auth)
+def autopilot_brand(name: str = "", email: str = ""):
+    from . import autopilot
+    return autopilot.brand_kit(autopilot.cfg()["niche"], name[:80], email[:120])
+
+
+@app.post("/api/autopilot/topics", dependencies=auth)
+def add_topic(body: TopicIn):
+    from . import autopilot
+    t = autopilot.add_topic(body.title, body.highlight, body.query, body.links, origin="you")
+    db.log(f"Added the topic “{t['title_line']}”.", kind="automation", actor="you")
+    return t
+
+
+@app.post("/api/autopilot/topics/generate", dependencies=auth)
+def generate_topics():
+    from . import autopilot
+    made = autopilot.generate_topics(8)
+    if not made:
+        raise ValueError("Couldn't come up with new topics. Set your niche, or add your own topic.")
+    return {"added": len(made), "topics": made}
+
+
+@app.patch("/api/autopilot/topics/{tid}", dependencies=auth)
+def edit_topic(tid: int, body: TopicPatch):
+    from . import autopilot
+    return autopilot.edit_topic(tid, **body.model_dump(exclude_none=True))
+
+
+@app.delete("/api/autopilot/topics/{tid}", dependencies=auth)
+def delete_topic(tid: int):
+    from . import autopilot
+    autopilot.delete_topic(tid)
+    return {"ok": True}
+
+
+@app.post("/api/autopilot/topics/{tid}/make", dependencies=auth)
+def make_topic(tid: int):
+    from . import autopilot
+    if not autopilot.account_ids():
+        raise ValueError("Connect your YouTube channel first (Accounts).")
+    return public_job(autopilot.start_topic(tid, actor="you"))
+
+
+@app.get("/api/autopilot/performance", dependencies=auth)
+def autopilot_performance():
+    from . import autopilot
+    return autopilot.performance()
+
+
+@app.post("/api/posts/{post_id}/swipe", dependencies=auth)
+def set_swipe(post_id: int, pct: float | None = Body(None, embed=True)):
+    if not db.one("SELECT id FROM posts WHERE id=?", (post_id,)):
+        raise HTTPException(404, "Not found")
+    db.update("posts", post_id, swipe_pct=None if pct is None else min(max(float(pct), 0), 100))
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- review queue
 
 def _clip_out(c: dict) -> dict:
+    j = jobs.get(c["job_id"]) if c.get("job_id") else None
+    c["editable"] = bool(j and (j.get("options") or {}).get("kind") == "ranking" and (j.get("options") or {}).get("spec"))
     c["video"] = file_url(c["job_id"], c["file"])
     c["thumb_url"] = file_url(c["job_id"], c["thumb"])
     c["posts"] = db.all("SELECT p.id, p.status, p.platform, p.account_id, p.scheduled_at, p.posted_at, p.url, "

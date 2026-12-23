@@ -12,8 +12,19 @@ DEFAULTS: dict = {
     "min_video_minutes": 3,
     "poll_minutes": 10,
     "automation_enabled": True,
-    "clipping_paused": False,
-    "ranking_style": "",         # JSON: default look of Top-N ranking videos (Ranking studio → Save as default)    # Pause all clipping (jobs stop at the next checkpoint and continue on resume)
+    "clipping_paused": False,    # Pause all clipping (jobs stop at the next checkpoint and continue on resume)
+    "ranking_style": "",         # JSON: default look of Top-N ranking videos (Ranking studio → Save as default)
+    # Ranking-channel autopilot (see autopilot.py)
+    "ap_enabled": False,
+    "ap_review": True,           # check each video in Review before it's posted
+    "ap_niche": "",
+    "ap_per_day": 2,             # videos made per day
+    "ap_clips": 5,               # clips per ranking video (4-6 works best)
+    "ap_clip_seconds": 7.0,      # longest each clip plays
+    "ap_account_ids": [],        # accounts to post to (empty = every linked YouTube channel)
+    "ap_hashtags": "#shorts #ranking #viral",
+    "ap_setup": "",              # JSON: setup & warm-up checklist
+    "channel_clipping": False,   # the old "watch channels and clip their uploads" mode
     "posting_gap_minutes": 90,
     "posting_start_hour": 9,
     "posting_end_hour": 23,

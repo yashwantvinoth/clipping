@@ -26,6 +26,16 @@ def on_job_done(job_id: str) -> None:
     if not job:
         return
     opts = job.get("options") or {}
+    if opts.get("kind") == "ap_gather":
+        # Clips gathered for an autopilot topic: render the ranking video.
+        from . import autopilot
+        try:
+            autopilot.on_gather_done(job)
+        except Exception as e:  # noqa: BLE001
+            autopilot.on_failed(job, str(e))
+            db.log(f"Couldn't start the ranking video for “{job.get('title')}”: {e}", level="error", kind="job",
+                   ref=f"job:{job_id}")
+        return
     if opts.get("ranking_auto"):
         # Raw clips for an automatic ranking: turn them into the ranking video instead of sending them to Review.
         from . import ranking
@@ -39,7 +49,7 @@ def on_job_done(job_id: str) -> None:
     source = db.one("SELECT * FROM sources WHERE id=?", (opts["source_id"],)) if opts.get("source_id") else None
     sopts = (source or {}).get("options") or {}
     account_ids = (source or {}).get("account_ids") or opts.get("account_ids") or []
-    hashtags = sopts.get("hashtags")
+    hashtags = sopts.get("hashtags") or opts.get("hashtags")
     credit = credit_line(job.get("credit_name"), job.get("credit_url"))
     now = time.time()
     new_ids = []
@@ -53,6 +63,12 @@ def on_job_done(job_id: str) -> None:
             score=c.get("score"), start=c["start"], status="pending", account_ids=account_ids, created=now))
     if opts.get("video_id"):
         db.update("videos", opts["video_id"], status="done", updated=now)
+    if opts.get("topic_id"):
+        from . import autopilot
+        autopilot.on_ranking_done(job, new_ids)
+    if opts.get("replaces_clip"):
+        db.update("clips", opts["replaces_clip"], status="rejected", decided=now)
+        db.execute("DELETE FROM posts WHERE clip_id=? AND status='scheduled'", (opts["replaces_clip"],))
     who = f" from {source['name']}" if source else ""
     db.log(f"{len(new_ids)} new clips{who} are ready for review: “{job.get('title')}”.", kind="clip",
            ref=f"job:{job_id}", platform=(source or {}).get("platform"))
@@ -72,9 +88,12 @@ def on_job_failed(job_id: str, error: str) -> None:
     opts = job.get("options") or {}
     if opts.get("video_id"):
         db.update("videos", opts["video_id"], status="error", note=error[:300], updated=time.time())
+    if opts.get("topic_id"):
+        from . import autopilot
+        autopilot.on_failed(job, error)
     db.log(f"Clipping failed for “{job.get('title') or job.get('url')}”: {error}", level="error", kind="job",
            ref=f"job:{job_id}")
-    notify.notify("problems", "Clipping failed", f"“{job.get('title') or job.get('url')}”: {error[:150]}", "#clip")
+    notify.notify("problems", "Clipping failed", f"“{job.get('title') or job.get('url')}”: {error[:150]}", "#home")
 
 
 def _local(ts: float) -> datetime:

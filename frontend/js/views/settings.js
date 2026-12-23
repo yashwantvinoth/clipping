@@ -10,12 +10,9 @@ async function pushState() {
   return { supported: true, reg, sub, permission: Notification.permission };
 }
 
-const MODELS = [["tiny", "Tiny: fastest, rough captions"], ["base", "Base: fast, good (default)"], ["small", "Small: slower, better"],
-  ["medium", "Medium: slow, great"], ["large-v3", "Large: slowest, best (GPU recommended)"]];
-
 export async function render(root, params) {
-  const [s, notif, styles, store, dl, sched, upd] = await Promise.all([
-    get("/api/settings"), get("/api/notifications?limit=1"), get("/api/caption-styles"), get("/api/storage"), get("/api/downloader"),
+  const [s, notif, store, dl, sched, upd] = await Promise.all([
+    get("/api/settings"), get("/api/notifications?limit=1"), get("/api/storage"), get("/api/downloader"),
     get("/api/schedule/hours"), get("/api/app-update"),
   ]);
   const hourLabel = (hr) => new Date(2000, 0, 1, hr).toLocaleTimeString([], { hour: "numeric" });
@@ -70,17 +67,10 @@ export async function render(root, params) {
         field("TikTok posts / day", num("daily_cap_tiktok", { min: 0, max: 50 })),
         field("Instagram posts / day", num("daily_cap_instagram", { min: 0, max: 50 }), "Instagram allows 50"))),
 
-    h("section", { class: "card stack" }, h("h2", {}, "Automation"),
-      toggle(!!s.automation_enabled, async (v) => { await post("/api/automation", { enabled: v }); toast(v ? "Automation on" : "Automation paused"); }, "Watch channels and post automatically"),
-      h("div", { class: "grid-3" },
-        field("Check channels every (minutes)", num("poll_minutes", { min: 2, max: 240 })),
-        field("Skip videos shorter than (min)", num("min_video_minutes", { min: 0, max: 60, step: 0.5 })),
-        field("Skip videos longer than (min)", num("max_video_minutes", { min: 5, max: 1440 }))),
-      h("button", { class: "ghost", onclick: async () => { await post("/api/automation/run"); toast("Checking channels and posting now…"); } }, "Run now")),
-
-    h("section", { class: "card stack" }, h("h2", {}, "Caption quality"),
-      field("Speech recognition model", h("select", { class: "input", disabled: locked.has("whisper_model"), onchange: (e) => set("whisper_model")(e.target.value) },
-        MODELS.map(([v, l]) => h("option", { value: v, selected: s.whisper_model === v }, l))), "Bigger models are downloaded the first time they're used.")),
+    h("section", { class: "card stack" }, h("h2", {}, "Posting"),
+      toggle(!!s.automation_enabled, async (v) => { await post("/api/automation", { enabled: v }); toast(v ? "Posting on" : "Posting paused"); }, "Post scheduled videos (master switch)"),
+      h("p", { class: "hint" }, "Off pauses everything that runs by itself: the Autopilot and scheduled posts. Turn the Autopilot itself on or off on the Autopilot page."),
+      h("button", { class: "ghost", onclick: async () => { await post("/api/automation/run"); toast("Posting anything that's due now…"); } }, "Post due videos now")),
   ];
 
   // ---- notifications
@@ -128,15 +118,6 @@ export async function render(root, params) {
       await put("/api/settings", { notify_off: [...off] });
     }, label)))));
 
-  // ---- captions
-  sections.splice(4, 0, h("section", { class: "card stack" }, h("h2", {}, "Captions"),
-    h("div", { class: "caption-styles" }, Object.entries(styles).map(([k, label]) => h("button", {
-      type: "button", class: "cap-style cap-" + k + (s.caption_style === k ? " on" : ""), "data-style": k,
-      onclick: (e) => { document.querySelectorAll(".cap-style").forEach((b) => b.classList.toggle("on", b === e.currentTarget)); set("caption_style")(k); },
-    }, h("span", { class: "cap-preview" }, "THIS IS ", h("span", { class: "cap-hl" }, "HUGE")), h("span", { class: "small" }, label)))),
-    toggle(!!s.title_card, set("title_card"), "Show the clip's hook title at the top for the first few seconds"),
-    h("p", { class: "hint" }, "Applies to new clips. Each channel can override this in its settings.")));
-
   // ---- credit
   const tmpl = h("input", { class: "input", value: s.credit_template || "", oninput: (e) => set("credit_template")(e.target.value) });
   sections.splice(5, 0, h("section", { class: "card stack" }, h("h2", {}, "Credit & copyright"),
@@ -152,14 +133,14 @@ export async function render(root, params) {
   const aiKey = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: s.anthropic_api_key ? "•••••• (saved, type to replace)" : "sk-ant-…",
     oninput: (e) => set("anthropic_api_key")(e.target.value) });
   const aiModel = h("select", { class: "input", onchange: (e) => set("ai_model")(e.target.value) },
-    [["claude-opus-5-5", "Claude Opus 5.5: best picks (default)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5: cheaper"], ["claude-haiku-5-5", "Claude Haiku 5.5: cheapest"]]
+    [["claude-opus-5-5", "Claude Opus 5.5: best ideas (default)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5: cheaper"], ["claude-haiku-5-5", "Claude Haiku 5.5: cheapest"]]
       .map(([v, l]) => h("option", { value: v, selected: s.ai_model === v }, l)));
-  sections.splice(5, 0, h("section", { class: "card stack" }, h("h2", {}, "Smart clips (AI)"),
-    h("p", { class: "muted small" }, "Optional. With an Anthropic API key, Claude reads each transcript, picks the most viral moments and writes the titles, captions and hashtags. "
-      + "Without a key, the free built-in picker is used. Roughly a few cents per hour of video with Opus, less with Sonnet or Haiku."),
+  sections.splice(5, 0, h("section", { class: "card stack" }, h("h2", {}, "Claude (optional)"),
+    h("p", { class: "muted small" }, "With an Anthropic API key, Claude writes the Autopilot's ranking topics for your niche (learning from which of your videos did well) "
+      + "and gives every clip a short on-screen name. Without a key, built-in topic ideas and the clips' own titles are used. A few cents a day."),
     field("Anthropic API key", aiKey, "Get one at console.anthropic.com → API keys. Stored only on your PC."),
     field("Model", aiModel),
-    toggle(!!s.ai_enabled, set("ai_enabled"), "Use Smart clips when a key is set"),
+    toggle(!!s.ai_enabled, set("ai_enabled"), "Use Claude when a key is set"),
     h("button", { class: "ghost", onclick: async (e) => {
       e.target.disabled = true; e.target.textContent = "Testing…";
       try { const r = await post("/api/ai/test"); toast(`Works! Example title: “${r.title}”`); }

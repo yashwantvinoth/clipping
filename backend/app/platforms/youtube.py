@@ -117,6 +117,23 @@ def stats(account: dict, posts: list[dict]) -> dict:
 
 
 
+def retention(account: dict, posts: list[dict]) -> dict:
+    """Average view duration (seconds and % of the video) per Short, from YouTube Analytics."""
+    by_id = {p["remote_id"]: p["id"] for p in posts if p.get("remote_id")}
+    ids = list(by_id)
+    out = {}
+    with client() as c:
+        for i in range(0, len(ids), 200):
+            d = expect(c.get("https://youtubeanalytics.googleapis.com/v2/reports", params={
+                "ids": "channel==MINE", "startDate": "2015-01-01", "endDate": date.today().isoformat(),
+                "metrics": "averageViewDuration,averageViewPercentage", "dimensions": "video",
+                "filters": "video==" + ",".join(ids[i:i + 200])}, headers=_h(account)), "Reading YouTube Analytics")
+            for row in d.get("rows") or []:
+                if row[0] in by_id:
+                    out[by_id[row[0]]] = {"avd": float(row[1] or 0), "avd_pct": round(float(row[2] or 0), 1)}
+    return out
+
+
 def monetization(account: dict) -> dict:
     """Exact YouTube Partner Program numbers from YouTube Analytics (needs the analytics scope)."""
     end = date.today()

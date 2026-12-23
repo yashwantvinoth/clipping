@@ -219,9 +219,13 @@ def _run(job_id: str) -> None:
         checkpoint(job_id)  # paused while it waited in line
         now = time.time()
         update(job_id, started=job.get("started") or now, run_started=now, run_progress=job.get("progress", 0.0))
-        if (job.get("options") or {}).get("kind") == "ranking":
+        kind = (job.get("options") or {}).get("kind")
+        if kind == "ranking":
             from .ranking import run_job
             run_job(job_id, job["options"])
+        elif kind == "ap_gather":
+            from .autopilot import run_gather
+            run_gather(job_id, job["options"])
         else:
             run_pipeline(job_id, job["url"], job["options"])
         queue.on_job_done(job_id)

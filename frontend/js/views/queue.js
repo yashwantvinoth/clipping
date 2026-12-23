@@ -20,7 +20,7 @@ export async function render(root, params) {
     const { items, total } = await get(`/api/clips?status=${status}&limit=60`);
     if (!items.length) {
       body.replaceChildren(status === "pending"
-        ? empty("All caught up", "New clips from your channels will show up here for you to approve.", h("a", { class: "button", href: "#clip" }, "Clip a video"))
+        ? empty("All caught up", "Videos the Autopilot makes show up here for you to check before they're posted (when “Check videos before posting” is on).", h("a", { class: "button", href: "#home" }, "Open Autopilot"))
         : empty("Nothing rejected", null));
       return;
     }
@@ -44,15 +44,16 @@ export async function render(root, params) {
     const card = h("article", { class: "card review" },
       h("video", { src: withToken(c.video), poster: withToken(c.thumb_url), controls: true, playsinline: true, preload: "none" }),
       h("div", { class: "review-body" },
-        h("div", { class: "muted small" }, (c.source_name ? c.source_name + " · " : "") + `${dur(c.duration)} · from “${c.video_title || "video"}”`),
+        h("div", { class: "muted small" }, (c.source_name ? c.source_name + " · " : "") + (c.editable ? `${dur(c.duration)} · ranking video` : `${dur(c.duration)} · from “${c.video_title || "video"}”`)),
         h("label", { class: "field" }, h("span", { class: "field-label" }, "Title"), title),
         h("label", { class: "field" }, h("span", { class: "field-label" }, "Caption & hashtags"), caption),
         h("div", { class: "field" }, h("span", { class: "field-label" }, "Post to"), chips),
+        c.editable ? h("a", { class: "button ghost sm edit-studio", href: `#rank?job=${c.job_id}` }, "✎ Edit in video editor") : null,
         h("div", { class: "row wrap" },
           h("button", { class: "primary-sm grow", onclick: () => approve(false) }, "Approve & schedule"),
           h("button", { class: "ghost", onclick: () => approve(true) }, "Post now"),
           h("button", { class: "ghost danger-text", onclick: reject }, "Reject")),
-        h("details", { class: "small" }, h("summary", { class: "muted" }, "Transcript"), h("p", { class: "muted" }, c.transcript || "(no speech)"))));
+        h("details", { class: "small" }, h("summary", { class: "muted" }, c.editable ? "Clips in this video" : "Transcript"), h("p", { class: "muted pre" }, c.transcript || "(no speech)"))));
 
     async function approve(now) {
       if (!chosen.size) return toast("Pick at least one account");

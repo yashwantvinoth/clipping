@@ -1,30 +1,26 @@
 # ZofaxClipping
 
-Pick YouTube channels and Twitch streamers. Whenever they upload a video or finish a stream,
-ZofaxClipping cuts it into vertical, captioned short clips. You approve them from your phone, and
-ZofaxClipping posts them to **YouTube Shorts, TikTok and Instagram Reels** on a schedule and tracks
-how they do.
+An autopilot for a **ranking Shorts channel**. Ranking videos (“Ranking funniest instant regret moments”) take
+4 to 6 viral short clips about one topic and count them down. You set up and warm up the channel once, connect it,
+and ZofaxClipping does the rest on your PC: it picks topics, finds the most-viewed clips, renders the countdown video
+and posts it to **YouTube Shorts** on a smart schedule.
 
 - **Windows app:** the engine plus the full dashboard. Runs in the tray so it keeps working.
 - **iPhone app:** the same dashboard as a home-screen app, from anywhere.
-- **Free:** open-source tools, the official platform APIs, no subscriptions or watermarks.
 
 ## What it does
 
 | | |
 |---|---|
-| **Channels** | Watch YouTube channels and Twitch streamers. New uploads (and finished streams) are clipped automatically. The back catalogue is skipped, and so are Shorts and live streams until they end. |
-| **Clipping** | Downloads the video, transcribes it on your PC, picks the best moments (hooks, questions, pace, energy), crops to 9:16 following the speaker's face, and adds animated word-by-word captions. |
-| **Review** | Every clip waits for your OK. Watch it, edit the title and caption, pick accounts, then approve, post now, or reject. Turn on auto-post for channels you trust. |
-| **Schedule** | Approved clips are spread out: a gap between posts, posting hours and a daily cap per platform. Failed posts retry automatically. |
-| **Accounts** | Link several YouTube, TikTok and Instagram accounts. Tokens renew automatically. You're told when an account needs re-linking. |
-| **Stats** | Views per day by platform, top clips, best channels to clip, follower growth. Refreshed every 3 hours. |
-| **History** | Every action, yours and automatic, with filters (category, who, type, platform, date, search) and CSV export. |
-| **Monetization** | Progress toward YouTube Partner Program, TikTok Creator Rewards and Instagram programs, ETAs, tips, campaign earnings, a payouts log and how-to guides. |
-| **Notifications** | Push notifications on your iPhone, pop-ups on Windows and an in-app bell for new clips, posts, problems and milestones. |
-| **Caption styles** | Five looks (bold yellow, neon orange, green pop, clean white, boxed) plus an optional hook title at the start of each clip. |
-| **Smart clips (optional)** | Add an Anthropic API key and Claude picks the moments and writes titles, captions and hashtags. Falls back to the free picker. |
-| **Self-maintaining** | Old clip videos are cleaned up automatically and the video downloader updates itself daily, so YouTube changes don't break it. |
+| **Setup guide** | Step by step: pick a niche, aged or new channel, a 2-day warm-up, check feature eligibility, brand the channel (name ideas, a profile-picture prompt, a ready-made description with copyright note) and connect it. |
+| **Autopilot** | On/off switch, videos per day, clips per video. Keeps a topic queue (written by Claude if you add a key, built-in ideas otherwise, or your own), searches Shorts for the most-viewed clips (or uses links you give it), picks the best few seconds of each, and renders the video. |
+| **The format** | Two-line title with its key words in colour, the clip under the title, #N badge (gold for #1), a countdown list that fills in, a name for each clip and the creator credited. Opens with a strong clip and ends on the most-viewed one as #1. |
+| **Check before posting** | A toggle. On: each finished video waits in Review to be approved or edited. Off: videos go straight onto the posting schedule. |
+| **Video editor** | Open any video in the editor (from Review or the Autopilot): reorder, trim, rename clips, change the title, colours, font and layout, then save a new version. |
+| **Performance** | Average view duration (aim for 100%+) from YouTube Analytics, and swipe-away rate (aim for 20% or less), with advice for each video. |
+| **Accounts, schedule, notifications** | Link YouTube (also TikTok and Instagram), smart posting times, push notifications and pause/resume of everything. |
+
+The previous “clip whole channels” version is v2.5.0 (commit 9614040) in this repository's history.
 
 ## Get started
 

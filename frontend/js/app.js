@@ -2,20 +2,17 @@ import { api, auth, get, post } from "./api.js";
 import { $, h, modal, toast } from "./ui.js";
 
 const ROUTES = {
-  home: { title: "Home", icon: "home", load: () => import("./views/home.js") },
+  home: { title: "Autopilot", icon: "home", load: () => import("./views/autopilot.js") },
+  setup: { title: "Setup guide", icon: "setup", load: () => import("./views/setup.js") },
   queue: { title: "Review", icon: "queue", load: () => import("./views/queue.js") },
-  sources: { title: "Channels", icon: "sources", load: () => import("./views/sources.js") },
-  stats: { title: "Stats", icon: "stats", load: () => import("./views/stats.js") },
-  clip: { title: "Clip a video", icon: "clip", load: () => import("./views/clip.js") },
-  rank: { title: "Ranking studio", icon: "rank", load: () => import("./views/rank.js") },
-  money: { title: "Monetization", icon: "money", load: () => import("./views/money.js") },
+  rank: { title: "Video editor", icon: "rank", load: () => import("./views/rank.js") },
+  perf: { title: "Performance", icon: "stats", load: () => import("./views/perf.js") },
   accounts: { title: "Accounts", icon: "accounts", load: () => import("./views/accounts.js") },
-  history: { title: "History", icon: "history", load: () => import("./views/history.js") },
   settings: { title: "Settings", icon: "settings", load: () => import("./views/settings.js") },
   more: { title: "More", icon: "more", load: () => import("./views/more.js"), hidden: true },
 };
-const TABS = ["home", "queue", "money", "stats", "more"];
-const MORE = ["sources", "clip", "rank", "accounts", "history", "settings"];
+const TABS = ["home", "queue", "rank", "perf", "more"];
+const MORE = ["setup", "accounts", "settings"];
 
 const ICONS = {
   home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
@@ -29,6 +26,7 @@ const ICONS = {
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   rank: "M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",
+  setup: "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9",
 };
 
 export function icon(name) {
@@ -73,7 +71,7 @@ export function setBadge(key, n) {
 
 async function route() {
   let [key, query] = (location.hash.slice(1) || "home").split("?");
-  if (key === "activity") key = "history";
+  if (["activity", "history", "sources", "clip", "stats", "money"].includes(key)) key = "home";  // pages from the old app
   const r = ROUTES[key] || ROUTES.home;
   const name = ROUTES[key] ? key : "home";
   if (app.cleanup) { try { app.cleanup(); } catch {} app.cleanup = null; }
@@ -102,6 +100,7 @@ async function route() {
 export function refreshBadges() {
   get("/api/overview").then((o) => {
     setBadge("queue", o.pending_clips);
+    setBadge("setup", o.setup_left || 0);
     const bb = $("#bell-badge");
     bb.hidden = !o.unread_notifications;
     bb.textContent = o.unread_notifications > 99 ? "99+" : o.unread_notifications;
@@ -115,12 +114,12 @@ export function refreshBadges() {
     cp.replaceChildren(...(o.clipping_paused ? ["❚❚ ", more("Clipping "), "paused"]
       : running ? [`✂ ${Math.round(running.progress * 100)}%`, w.length > 1 ? more(` · ${w.length - 1} more`) : ""]
       : [`✂ ${w.length}`, more(" waiting")]));
-    cp.title = "See clipping progress";
+    cp.title = "See what's being made";
     const pill = $("#auto-pill");
     pill.hidden = false;
     pill.className = "pill " + (o.automation_enabled ? "pill-on" : "pill-off");
-    pill.textContent = o.automation_enabled ? "● Auto on" : "❚❚ Paused";
-    pill.title = o.automation_enabled ? "Automation is running. Tap to pause." : "Automation is paused. Tap to resume.";
+    pill.textContent = o.automation_enabled ? (o.autopilot_on ? "● Autopilot on" : "● Posting on") : "❚❚ Paused";
+    pill.title = o.automation_enabled ? "Posting and the Autopilot are running. Tap to pause everything." : "Everything is paused. Tap to resume.";
     pill.onclick = async () => {
       await post("/api/automation", { enabled: !o.automation_enabled });
       toast(o.automation_enabled ? "Automation paused" : "Automation resumed");
@@ -162,13 +161,13 @@ function askPassword() {
 }
 window.addEventListener("clipper:auth", askPassword);
 
-/* Android "Share to ZofaxClipping": jump to the Clip page with the link filled in. */
+/* Android "Share to ZofaxClipping": open the Autopilot with the shared clip link ready to add to a topic. */
 function handleShared() {
   const p = new URLSearchParams(location.search);
   const raw = [p.get("url"), p.get("text"), p.get("title")].filter(Boolean).join(" ");
   const m = raw.match(/https?:\/\/\S+/);
   if (m) {
-    history.replaceState(null, "", location.pathname + "#clip?url=" + encodeURIComponent(m[0]));
+    history.replaceState(null, "", location.pathname + "#home?link=" + encodeURIComponent(m[0]));
   }
 }
 

@@ -202,6 +202,13 @@ def collect_stats(force: bool = False) -> None:
                     continue
                 db.update("posts", pid, stats_at=now, **s)
                 db.insert("stats", post_id=pid, at=now, **s)
+            ret = getattr(platform(a["platform"]), "retention", None)
+            if ret:
+                try:
+                    for pid, r in ret(a, [p for p in ps if p["id"] in res]).items():
+                        db.update("posts", pid, **r)
+                except Exception as e:  # noqa: BLE001  (analytics can lag or be unavailable)
+                    print(f"retention stats unavailable for {a['name']}: {e}", flush=True)
             if res:
                 db.log(f"Updated stats for {len(res)} posts on {a['name']} ({db.pname(a['platform'])}).", kind="stats",
                        platform=a["platform"], ref=f"account:{a['id']}")
@@ -253,12 +260,19 @@ def housekeeping() -> None:
             print(f"downloader update check failed: {e}", flush=True)
 
 
+def run_autopilot() -> None:
+    from . import autopilot
+    autopilot.tick()
+
+
 def tick(force_sources: bool = False) -> None:
     with _lock:
         status["last_tick"] = time.time()
         steps = [refresh_tokens, poll_processing, collect_stats, housekeeping]
         if settings.get("automation_enabled"):
-            steps = [lambda: check_sources(force_sources), post_due] + steps
+            steps = [run_autopilot, post_due] + steps
+            if settings.get("channel_clipping"):  # the old "clip a channel's uploads" mode
+                steps.insert(0, lambda: check_sources(force_sources))
         for step in steps:
             try:
                 step()

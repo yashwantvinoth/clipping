@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS push_subs (
   id INTEGER PRIMARY KEY, endpoint TEXT UNIQUE, data TEXT, agent TEXT, created REAL
 );
 
+CREATE TABLE IF NOT EXISTS topics (
+  id INTEGER PRIMARY KEY, title TEXT, highlight TEXT DEFAULT '[]', query TEXT, links TEXT DEFAULT '[]',
+  status TEXT DEFAULT 'queued', origin TEXT, pos REAL DEFAULT 0, job_id TEXT, ranking_job_id TEXT, clip_id INTEGER,
+  note TEXT, created REAL, updated REAL, started REAL, made REAL
+);
+
+CREATE TABLE IF NOT EXISTS used_media (remote_id TEXT PRIMARY KEY, topic_id INTEGER, at REAL);
+
 CREATE TABLE IF NOT EXISTS earnings (
   id INTEGER PRIMARY KEY, at REAL, source TEXT, amount REAL, note TEXT, created REAL
 );
@@ -73,9 +81,10 @@ MIGRATIONS = {
     "activity": {"actor": "TEXT", "platform": "TEXT", "detail": "TEXT"},
     "sources": {"backfill": "TEXT", "permission": "TEXT"},
     "clips": {"credit_name": "TEXT", "credit_url": "TEXT"},
+    "posts": {"avd": "REAL", "avd_pct": "REAL", "swipe_pct": "REAL"},
 }
 
-JSON_COLS = {"data", "options", "account_ids", "backfill"}
+JSON_COLS = {"data", "options", "account_ids", "backfill", "highlight", "links"}
 _local = threading.local()
 _write_lock = threading.RLock()
 

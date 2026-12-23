@@ -24,11 +24,14 @@ function groupWords(words) {
   return out;
 }
 
-export async function render(root) {
-  const [lib, saved, accounts] = await Promise.all([get("/api/rankings/library"), get("/api/rankings/style"), get("/api/accounts")]);
+export async function render(root, params) {
+  const editJob = params?.get("job") || null;   // "Edit in studio" from Review / Autopilot
+  const [lib, saved, accounts, editing] = await Promise.all([get("/api/rankings/library"), get("/api/rankings/style"), get("/api/accounts"),
+    editJob ? get(`/api/rankings/${editJob}/spec`) : null]);
   let videos = lib.videos;
-  const draft = loadDraft();
+  const draft = editing ? { hook: editing.spec.hook, order: "manual", style: editing.spec.style, segments: [] } : loadDraft();
   const st = { ...saved.style, ...(draft?.style || {}) };
+  st.hook_highlight = (st.hook_highlight || []).flatMap((p) => String(p).split(/\s+/)).filter(Boolean);  // phrases → words
   const state = {
     hook: draft?.hook ?? saved.style.hook,
     order: draft?.order || "countdown",           // countdown | countup | manual (ranks stay with clips)
@@ -40,7 +43,14 @@ export async function render(root) {
   const findClip = (job_id, idx) => { for (const v of videos) for (const c of v.clips) if (c.job_id === job_id && c.idx === idx) return { v, c }; return null; };
   for (const d of draft?.segments || []) {   // restore the draft, skipping clips that are gone
     const f = findClip(d.job_id, d.idx);
-    if (f) state.segments.push({ ...f.c, credit: f.v.credit_name, label: d.label ?? f.c.title, start: d.start ?? 0, end: d.end ?? f.c.duration, rank: d.rank });
+    if (f) state.segments.push({ ...f.c, credit: f.c.credit || f.v.credit_name, label: d.label ?? f.c.title, start: d.start ?? 0, end: d.end ?? f.c.duration, rank: d.rank });
+  }
+  if (editing) {
+    editing.spec.segments.forEach((d, i) => {
+      const c = editing.clips[i];
+      if (c) state.segments.push({ ...c, label: d.label ?? c.title, start: d.start ?? 0, end: d.end ?? c.duration, rank: d.rank });
+    });
+    if (editing.clips.some((c) => !c)) setTimeout(() => toast("Some clips of this video were cleaned up, so they're missing."), 300);
   }
 
   const n = () => state.segments.length;
@@ -52,7 +62,7 @@ export async function render(root) {
   }
   const segDur = (s) => Math.max(0.5, (s.end ?? s.duration) - (s.start || 0));
   const total = () => state.segments.reduce((a, s) => a + segDur(s), 0);
-  const persist = () => saveDraft({ hook: state.hook, order: state.order, style: st,
+  const persist = () => !editing && saveDraft({ hook: state.hook, order: state.order, style: st,
     segments: state.segments.map((s) => ({ job_id: s.job_id, idx: s.idx, label: s.label, start: s.start, end: s.end, rank: s.rank })) });
   function changed({ timeline = true, panels = false } = {}) {
     assignRanks(); persist(); paintOverlay(); summary();
@@ -120,6 +130,7 @@ export async function render(root) {
     stage.style.setProperty("--rk-hl", st.hl_color);
     stage.style.setProperty("--rk-outline", k(st.outline * 2));
     video.style.objectFit = st.fit === "fill" ? "cover" : "contain";
+    Object.assign(video.style, st.fit === "framed" ? { top: `${st.frame_top}%`, height: `${st.frame_h}%` } : { top: "0", height: "100%" });
     ov.empty.hidden = n() > 0;
     const s = state.segments[state.sel];
     const t = globalT(), T = total();
@@ -128,12 +139,14 @@ export async function render(root) {
     const hold = st.hook_hold || 0;
     ov.hook.hidden = !st.hook_on || !hookText() || (hold && t > hold);
     const marks = new Set((st.hook_highlight || []).map((w) => w.replaceAll("{n}", String(n() || 5)).replace(/\W/g, "").toLowerCase()));
-    ov.hook.replaceChildren(...hookText().split(" ").flatMap((w, i) => [i ? " " : "", marks.has(w.replace(/\W/g, "").toLowerCase()) && w ? h("span", { class: "hl" }, w) : w]));
+    (st.hook_highlight || []).forEach((p) => String(p).split(/\s+/).forEach((w) => marks.add(w.replaceAll("{n}", String(n() || 5)).replace(/\W/g, "").toLowerCase())));
+    ov.hook.replaceChildren(...hookText().split("\n").flatMap((line, li) => [li ? h("br") : "",
+      ...line.split(" ").flatMap((w, i) => [i ? " " : "", marks.has(w.replace(/\W/g, "").toLowerCase()) && w ? h("span", { class: "hl" }, w) : w])]));
     Object.assign(ov.hook.style, { top: `${st.hook_y}%`, fontSize: k(st.hook_size) });
     // badge + label
     ov.badge.hidden = !st.badge_on || !s;
     ov.badge.textContent = s ? `#${s.rank}` : "";
-    ov.badge.style.background = st.badge_color;
+    ov.badge.style.background = s && s.rank === 1 && st.gold_first ? "#FFC21A" : st.badge_color;
     ov.label.hidden = !st.label_on || !s || !s.label;
     ov.label.textContent = s?.label || "";
     Object.assign(ov.label.style, { top: `${st.label_y}%`, fontSize: k(st.label_size) });
@@ -182,10 +195,11 @@ export async function render(root) {
     try { await put("/api/rankings/style", { style: { ...st, hook: state.hook } }); toast("Saved. Automatic rankings will use this look."); }
     catch (e) { toast(e.message); }
   } }, "Save look as default");
-  const renderBtn = h("button", { type: "button", class: "primary", onclick: () => openRender() }, "Render");
+  const renderBtn = h("button", { type: "button", class: "primary", onclick: () => openRender() }, editing ? "Save changes" : "Render");
   const header = h("div", { class: "rk-head card" },
-    h("div", { class: "grow" }, h("b", {}, "Ranking studio"), h("div", {}, sumEl, " ", warnEl)),
-    h("div", { class: "row" }, saveLook, renderBtn));
+    h("div", { class: "grow" }, h("b", {}, editing ? `Editing “${editing.title}”` : "Ranking studio"),
+      h("div", {}, editing ? h("span", { class: "muted small" }, "Your changes make a new version; it replaces this one in Review. ") : null, sumEl, " ", warnEl)),
+    h("div", { class: "row" }, editing ? h("a", { class: "button ghost sm", href: "#queue" }, "Cancel") : null, saveLook, renderBtn));
 
   // ---------------------------------------------------------------- left panel
   const left = h("section", { class: "card rk-panel rk-left" });
@@ -214,7 +228,7 @@ export async function render(root) {
           const used = inUse.has(clipKey(c));
           return h("button", { type: "button", class: "rk-thumb" + (used ? " used" : ""), title: c.title, onclick: () => {
             if (used) return toast("Already in the ranking");
-            state.segments.push({ ...c, credit: v.credit_name, label: c.title, start: 0, end: c.duration });
+            state.segments.push({ ...c, credit: c.credit || v.credit_name, label: c.title, start: c.best_start ?? 0, end: c.best_end ?? c.duration });
             changed({ panels: true }); loadSeg(n() - 1, false);
           } }, h("img", { src: withToken(c.thumb), alt: "", loading: "lazy" }),
           h("span", { class: "rk-thumb-t ellipsis-2" }, c.title || `Clip ${c.idx}`),
@@ -224,7 +238,7 @@ export async function render(root) {
 
   function autofill(v, count = Math.min(5, v.clips.length)) {
     const best = [...v.clips].sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, count).reverse();
-    state.segments = best.map((c) => ({ ...c, credit: v.credit_name, label: c.title, start: 0, end: c.duration }));
+    state.segments = best.map((c) => ({ ...c, credit: c.credit || v.credit_name, label: c.title, start: c.best_start ?? 0, end: c.best_end ?? c.duration }));
     state.order = "countdown"; state.sel = 0;
     changed({ panels: true }); loadSeg(0, false);
     toast(`Filled with the ${best.length} best clips: #1 plays last`);
@@ -304,6 +318,7 @@ export async function render(root) {
         } }, "🔀 Shuffle order")),
       onOff("Rank badge", "badge_on", "The #N pill in the top right, changing with each clip."),
       st.badge_on ? color("Badge colour", "badge_color") : null,
+      st.badge_on ? onOff("Gold badge for #1", "gold_first") : null,
       onOff("Clip label", "label_on", "Each clip's name, big, while it plays. Edit names in the timeline."),
       st.label_on ? h("div", { class: "grid-2" }, slider("Size", "label_size", 30, 180, 1, "px"), slider("Height", "label_y", 5, 95, 1, "%")) : null,
       onOff("Countdown list", "list_on", "Every number on screen from the start; names fill in as their clips play."),
@@ -336,9 +351,9 @@ export async function render(root) {
           return chip;
         })), toggle(false, (v) => (auto = v), "Auto-post on the smart schedule (skip review)")) : null,
       go,
-      h("div", { class: "rk-auto-note" }, h("b", {}, "On autopilot for a channel"),
-        h("p", { class: "small muted" }, "Channels → edit a channel → Output: Top-N ranking video. Every new upload then becomes one ranking video."),
-        h("a", { class: "button ghost sm", href: "#sources" }, "Open Channels →")),
+      h("div", { class: "rk-auto-note" }, h("b", {}, "Want this every day, hands-free?"),
+        h("p", { class: "small muted" }, "The Autopilot picks topics, finds viral clips, renders and posts ranking videos for you."),
+        h("a", { class: "button ghost sm", href: "#home" }, "Open Autopilot →")),
       h("p", { class: "hint" }, "Tip: set the look here first, then tap “Save look as default” so automatic rankings match."));
   }
 
@@ -349,11 +364,11 @@ export async function render(root) {
     right.replaceChildren(tabs, state.rightTab === "canvas" ? canvasTab() : captionsTab());
   }
   function canvasTab() {
-    const hookIn = h("input", { class: "input", value: state.hook, placeholder: "Top {n} wildest moments", maxlength: 160 });
+    const hookIn = h("textarea", { class: "input rk-hook-in", rows: 2, placeholder: "Ranking funniest\ninstant regret moments", maxlength: 160 }, state.hook || "");
     const chips = h("div", { class: "chips rk-words" });
     const drawChips = () => {
       const marks = new Set(st.hook_highlight || []);
-      chips.replaceChildren(...hookText().split(" ").filter(Boolean).map((w) => {
+      chips.replaceChildren(...hookText().split(/\s+/).filter(Boolean).map((w) => {
         const key = w === String(n() || 5) ? "{n}" : w;
         return h("button", { type: "button", class: "chip" + (marks.has(key) || marks.has(w) ? " on" : ""), onclick: () => {
           const m = new Set(st.hook_highlight || []);
@@ -366,10 +381,12 @@ export async function render(root) {
     drawChips();
     return h("div", { class: "stack" },
       h("div", { class: "field" }, h("span", { class: "field-label" }, "Clip fit"),
-        seg([["fill", "Fill frame"], ["fit", "Fit inside"]], st.fit, (v) => { st.fit = v; changed({ timeline: false }); }),
-        h("p", { class: "hint" }, "Fill crops wide footage to 9:16. Fit shows all of it on the background colour.")),
+        seg([["framed", "Under title"], ["fill", "Fill"], ["fit", "Fit"]], st.fit, (v) => { st.fit = v; changed({ timeline: false, panels: true }); }),
+        h("p", { class: "hint" }, st.fit === "framed" ? "The clip sits just under the title with space above and below: the layout big ranking channels use."
+          : "Fill crops wide footage to 9:16. Fit shows all of it on the background colour.")),
+      st.fit === "framed" ? h("div", { class: "grid-2" }, slider("Clip top", "frame_top", 0, 45, 1, "%"), slider("Clip height", "frame_h", 35, 100, 1, "%")) : null,
       color("Background", "bg"),
-      onOff("Hook title", "hook_on", "Text held at the top. Use {n} for the number of clips."),
+      onOff("Hook title", "hook_on", "Text held at the top. Put it on two lines (press Enter) and colour the key words: it reads faster. {n} = number of clips."),
       st.hook_on ? h("div", { class: "stack" },
         hookIn,
         h("span", { class: "field-label" }, "Tap a word to highlight it"), chips,
@@ -447,14 +464,15 @@ export async function render(root) {
       go.disabled = true;
       try {
         const job = await post("/api/rankings", { hook: state.hook, style: st, account_ids: [...chosen], auto_post: auto && chosen.size > 0,
+          replaces_clip: editing?.clip_id || null,
           segments: state.segments.map((s) => ({ job_id: s.job_id, idx: s.idx, label: s.label, start: s.start, end: s.end, rank: s.rank })) });
         follow(job, box);
       } catch (e) { toast(e.message); go.disabled = false; }
     };
     box.append(
       h("h2", {}, "Render ranking video"),
-      h("p", { class: "muted" }, `${n()} clips · ${dur(total())} · “${hookText()}”. Renders on your PC, then lands in Review.`),
-      accounts.length ? h("div", { class: "field" }, h("span", { class: "field-label" }, "Post to (optional)"),
+      h("p", { class: "muted" }, `${n()} clips · ${dur(total())} · “${hookText().replace("\n", " ")}”. Renders on your PC, then lands in Review.`),
+      accounts.length && !editing ? h("div", { class: "field" }, h("span", { class: "field-label" }, "Post to (optional)"),
         h("div", { class: "chips" }, accounts.map((a) => {
           const chip = h("button", { type: "button", class: "chip", onclick: () => { chosen.has(a.id) ? chosen.delete(a.id) : chosen.add(a.id); chip.classList.toggle("on"); } },
             h("span", {}, a.name), badge(a.platform));
