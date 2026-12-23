@@ -29,6 +29,15 @@ export async function render(root, params) {
           h("div", { class: "target" }, h("b", {}, "Average view duration ≥ 100%"), h("p", { class: "muted small" }, p.tips.avd)),
           h("div", { class: "target" }, h("b", {}, "Swiped away ≤ 20%"), h("p", { class: "muted small" }, p.tips.swipe)))),
     ];
+    if (p.subjects?.length) {
+      const top = p.subjects[0].avg_views || 1;
+      kids.push(h("section", { class: "card stack" }, h("div", { class: "card-head" }, h("h2", {}, "Best subjects"),
+        h("span", { class: "muted small" }, "Channels without a fixed subject make more of the top ones")),
+        h("ul", { class: "list subj-list" }, p.subjects.slice(0, 10).map((x) => h("li", { class: "subj-row" },
+          h("span", { class: "grow ellipsis" }, x.subject),
+          h("span", { class: "subj-bar" }, h("span", { style: { width: `${Math.max(4, (x.avg_views / top) * 100)}%` } })),
+          h("span", { class: "small nowrap" }, `${num(x.avg_views)} avg · ${x.videos} video${x.videos > 1 ? "s" : ""}`))))));
+    }
     if (!p.posts.length) {
       kids.push(empty("No posted videos yet", "Once the Autopilot's videos are live, their numbers show up here (YouTube takes about 2 days to report view duration)."));
     } else {
@@ -44,7 +53,7 @@ export async function render(root, params) {
             r.thumb_url ? h("img", { class: "thumb-tall-sm", src: withToken(r.thumb_url), alt: "" }) : h("span", { class: "thumb-tall-sm" }),
             h("div", { class: "grow" },
               h("div", { class: "ellipsis" }, r.title),
-              h("div", { class: "muted small" }, !channel && chans.length > 1 && r.channel_name ? `${r.channel_name} · ` : "", when(r.posted_at), " · ", `${Math.round(r.duration || 0)}s long`),
+              h("div", { class: "muted small" }, !channel && chans.length > 1 && r.channel_name ? `${r.channel_name} · ` : "", r.subject ? `${r.subject} · ` : "", when(r.posted_at), " · ", `${Math.round(r.duration || 0)}s long`),
               h("div", { class: `verdict v-${r.verdict.level}` }, r.verdict.text)),
             h("div", { class: "perf-nums" },
               h("div", {}, h("b", {}, num(r.views)), h("span", { class: "muted small" }, "views")),

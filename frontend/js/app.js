@@ -70,6 +70,8 @@ export function setBadge(key, n) {
 }
 
 async function route() {
+  const dlg = document.getElementById("modal");
+  if (dlg?.open) dlg.close();  // a dialog belongs to the page it was opened on
   let [key, query] = (location.hash.slice(1) || "home").split("?");
   if (["activity", "history", "sources", "clip", "stats", "money"].includes(key)) key = "home";  // pages from the old app
   const r = ROUTES[key] || ROUTES.home;

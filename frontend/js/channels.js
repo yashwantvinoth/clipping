@@ -34,11 +34,40 @@ export async function connectYouTube(onDone) {
     h("button", { class: "primary", onclick: done }, "I'm done")));
 }
 
+// Good default times for n posts a day (the PC's clock). Spread out, leaning to the afternoon/evening.
+const DEFAULT_TIMES = {
+  1: ["17:00"], 2: ["12:00", "18:00"], 3: ["11:00", "15:00", "19:00"], 4: ["10:00", "13:00", "16:00", "19:00"],
+  5: ["09:00", "12:00", "15:00", "18:00", "21:00"], 6: ["09:00", "11:30", "14:00", "16:30", "19:00", "21:30"],
+};
+const defaultTimes = (n) => DEFAULT_TIMES[n] || Array.from({ length: n }, (_, i) => `${String(8 + Math.round(i * 14 / Math.max(n - 1, 1))).padStart(2, "0")}:00`);
+
+// "How many times a day?" plus one exact time per post. Returns { el, value() → ["HH:MM", …] }.
+export function timesEditor(initial = [], onChange) {
+  let times = initial.length ? [...initial] : defaultTimes(2);
+  const count = h("select", { class: "input", "aria-label": "Posts per day", onchange: () => {
+    const n = Number(count.value);
+    const d = defaultTimes(n);
+    times = n <= times.length ? times.slice(0, n) : [...times, ...d.filter((t) => !times.includes(t))].slice(0, n);
+    while (times.length < n) times.push(d[times.length] || "12:00");
+    draw(); onChange && onChange();
+  } }, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => h("option", { value: n, selected: n === times.length }, `${n} time${n > 1 ? "s" : ""} a day`)));
+  const list = h("div", { class: "time-list" });
+  const draw = () => list.replaceChildren(...times.map((t, i) => h("label", { class: "time-item" },
+    h("span", { class: "muted small" }, `Post ${i + 1}`),
+    h("input", { class: "input", type: "time", value: t, required: true, oninput: (e) => { times[i] = e.target.value; onChange && onChange(); } }))));
+  draw();
+  const el = h("div", { class: "stack times-editor" },
+    field("How many times a day should it post?", count),
+    h("div", { class: "field" }, h("span", { class: "field-label" }, "At what time exactly?"), list,
+      h("span", { class: "hint" }, "Times are on your PC's clock (where ZofaxClipping runs). Each video goes up at exactly one of these times.")));
+  return { el, value: () => times.filter(Boolean) };
+}
+
 // The niche list. Only “Ranking videos” for now; more niches come later.
 export function nichePicker(ch, meta, onSaved) {
   const niches = Object.entries(meta.niches);
   let chosen = ch.niche || (niches.length === 1 ? niches[0][0] : null);
-  const themeIn = h("input", { class: "input", value: ch.theme || "", maxlength: 80, placeholder: "e.g. Instant regret moments" });
+  const themeIn = h("input", { class: "input", value: ch.theme || "", maxlength: 80, placeholder: "Empty = every subject" });
   const cards = h("div", { class: "niche-list", role: "radiogroup" });
   const themeBox = h("div", { class: "stack" });
   const drawCards = () => {
@@ -50,27 +79,33 @@ export function nichePicker(ch, meta, onSaved) {
     h("div", { class: "niche-card soon", "aria-disabled": "true" }, h("span", { class: "niche-radio" }),
       h("span", { class: "grow" }, h("b", {}, "More niches"), h("span", { class: "muted small" }, "Coming soon."))));
     const n = meta.niches[chosen];
-    themeBox.replaceChildren(...(n ? [field(n.theme_label, themeIn, "Pick a subject with endless viral short clips. You can change it later."),
-      h("div", { class: "chips" }, meta.themes.map((t) => h("button", { type: "button", class: "chip", onclick: () => { themeIn.value = t; } }, t)))] : []));
+    themeBox.replaceChildren(...(n ? [field(h("span", {}, n.theme_label, " ", h("span", { class: "pill" }, "optional")), themeIn,
+      "Leave it empty for a channel about everything: each Short gets a different subject, and the Autopilot makes more of the subjects that do best. Or pick one subject to stick to."),
+      h("div", { class: "chips" },
+        h("button", { type: "button", class: "chip", onclick: () => { themeIn.value = ""; } }, "✦ Every subject"),
+        meta.themes.map((t) => h("button", { type: "button", class: "chip", onclick: () => { themeIn.value = t; } }, t)))] : []));
   };
   drawCards();
+  const times = timesEditor(ch.post_times || []);
   const err = h("p", { class: "error", hidden: true });
   const save = h("button", { class: "primary", onclick: async () => {
     if (!chosen) { err.textContent = "Choose a niche."; err.hidden = false; return; }
-    if (!themeIn.value.trim()) { err.textContent = "Say what the channel is about."; err.hidden = false; themeIn.focus(); return; }
+    const t = times.value();
+    if (!t.length || new Set(t).size !== t.length) { err.textContent = "Give each post its own time."; err.hidden = false; return; }
     save.disabled = true;
     try {
-      await put(`/api/autopilot/${ch.id}`, { niche: chosen, theme: themeIn.value.trim() });
-      closeModal(); toast(`${ch.name}: niche saved`);
+      await put(`/api/autopilot/${ch.id}`, { niche: chosen, theme: themeIn.value.trim(), post_times: t });
+      closeModal(); toast(`${ch.name}: saved. Posts ${t.length}× a day at ${t.join(", ")}`);
       onSaved && onSaved(ch.id);
     } catch (e) { err.textContent = e.message; err.hidden = false; }
     save.disabled = false;
-  } }, "Save niche");
+  } }, "Save");
   modal(h("div", { class: "stack niche-picker" },
-    h("div", { class: "row" }, avatar(ch.avatar, ch.name), h("div", { class: "grow" }, h("h2", {}, "Choose a niche"),
+    h("div", { class: "row" }, avatar(ch.avatar, ch.name), h("div", { class: "grow" }, h("h2", {}, ch.niche ? "Channel settings" : "Set up this channel"),
       h("div", { class: "muted small" }, ch.name))),
     h("p", { class: "muted small" }, "The niche decides what kind of videos the Autopilot makes for this channel."),
-    cards, themeBox, err,
+    cards, themeBox,
+    h("h3", { class: "picker-sub" }, "When to post"), times.el, err,
     h("div", { class: "row end" }, h("button", { class: "ghost", onclick: closeModal }, "Later"), save)));
 }
 

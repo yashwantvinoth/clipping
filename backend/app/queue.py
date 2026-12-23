@@ -151,7 +151,29 @@ def _smart_slot(account: dict, after: float, gap: int, cap: int) -> float | None
     return None
 
 
+def _fixed_slot(account: dict, times: list[str], after: float) -> float:
+    """The next of a channel's chosen posting times ("HH:MM", the PC's clock) that has no post yet."""
+    busy = [r["t"] for r in db.all(
+        f"SELECT COALESCE(posted_at, scheduled_at) AS t FROM posts WHERE account_id=? AND status IN "
+        f"({','.join('?' * len(ACTIVE_POST))}) AND COALESCE(posted_at, scheduled_at) > ?",
+        (account["id"], *ACTIVE_POST, after - 3600))]
+    start = _local(after).replace(hour=0, minute=0, second=0, microsecond=0)
+    for d in range(400):
+        day = start + timedelta(days=d)
+        for hm in times:
+            h, m = (int(x) for x in hm.split(":"))
+            cand = day.replace(hour=h, minute=m).timestamp()
+            if cand >= after and not any(abs(t - cand) < 60 for t in busy):
+                return cand
+    return after
+
+
 def next_slot(account: dict, after: float | None = None) -> float:
+    if account.get("platform") == "youtube":
+        from . import autopilot
+        times = autopilot.cfg(account["id"])["post_times"]
+        if times:  # the channel's own posting times win over the general schedule
+            return _fixed_slot(account, times, max(after or time.time(), time.time() + 60))
     gap = max(int(settings.get("posting_gap_minutes")), 0) * 60
     if settings.get("smart_schedule"):
         cap = int(settings.get(f"daily_cap_{account['platform']}") or 0)

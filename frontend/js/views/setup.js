@@ -46,9 +46,9 @@ export async function render(root, params) {
     const steps = [
       step("niche", "Pick the channel's niche", [
         h("p", {}, "The single most important choice. Ranking videos are one of the most viral formats on Shorts: a topic, then 4 to 6 viral clips about it, counted down."),
-        ap.config.niche ? h("p", {}, h("b", {}, ch.niche_name), " · ", ap.config.theme || h("span", { class: "warn-text" }, "say what it's about"))
+        ap.config.niche ? h("p", {}, h("b", {}, ch.niche_name), " · ", ap.config.theme || "Every subject (the best performers get more videos)")
           : h("p", { class: "muted small" }, "Not chosen yet."),
-        h("p", { class: "muted small" }, "Pick a subject with endless short clips on TikTok and Shorts. You can change it later."),
+        h("p", { class: "muted small" }, "Stick to one subject, or leave it open and each Short gets a different subject. You can change it later."),
         h("button", { class: done.niche ? "ghost sm" : "primary-sm", onclick: () => nichePicker(ch, meta, reload) }, done.niche ? "Change niche" : "Choose niche")]),
 
       step("channel", "Use an old channel, or start a new one?", [

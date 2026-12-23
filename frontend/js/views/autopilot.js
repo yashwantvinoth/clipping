@@ -2,7 +2,7 @@
 // #home lists the channels; #home?channel=<id> is one channel's control room.
 import { del, get, patch, post, put, withToken } from "../api.js";
 import { refreshBadges } from "../app.js";
-import { connectYouTube, listChannels, nichePicker } from "../channels.js";
+import { connectYouTube, listChannels, nichePicker, timesEditor } from "../channels.js";
 import { clippingSummary, failedJob, jobProgress, pauseAllButton } from "../progress.js";
 import { avatar, badge, confirmBox, empty, field, h, num, toast, toggle, when } from "../ui.js";
 
@@ -63,10 +63,12 @@ async function renderList(root, sharedLink) {
     return h("section", { class: `card ch-card ${ch.enabled ? "is-on" : "is-off"}` },
       h("a", { class: "ch-top", href }, avatar(ch.avatar, ch.name),
         h("div", { class: "grow" }, h("b", { class: "ellipsis" }, ch.name),
-          h("div", { class: "muted small ellipsis" }, ch.niche ? `${ch.niche_name} · ${ch.theme || "no subject yet"}` : "No niche yet")),
+          h("div", { class: "muted small ellipsis" }, ch.niche ? `${ch.niche_name} · ${ch.theme || "Every subject"}` : "No niche yet")),
         h("span", { class: "ch-state" }, h("span", { class: "ap-dot" }), st)),
       ch.niche ? h("div", { class: "ch-stats muted small" },
-        h("span", {}, `${ch.made_today}/${ch.per_day} today`), h("span", {}, `${ch.queued} topics`),
+        h("span", {}, `${ch.made_today}/${ch.per_day} today`),
+        ch.post_times?.length ? h("span", {}, `posts at ${ch.post_times.join(", ")}`) : h("span", { class: "warn-text" }, "no posting times"),
+        h("span", {}, `${ch.queued} topics`),
         ch.to_review ? h("a", { class: "accent", href: "#queue" }, `${ch.to_review} to check`) : null,
         ch.setup_left ? h("a", { href: `#setup?channel=${ch.id}` }, `Setup: ${ch.setup_left} left`) : null) : null,
       ch.account_status === "reauth" ? h("p", { class: "small error" }, "Needs re-linking in Accounts.") : null,
@@ -118,7 +120,7 @@ async function renderChannel(root, aid, sharedLink) {
     kids.push(h("section", { class: `card ap-hero ${on ? "is-on" : "is-off"}` },
       h("div", { class: "ap-hero-top" },
         h("div", { class: "grow" },
-          h("div", { class: "ap-kicker" }, `${ch.niche_name} · ${c.theme}`),
+          h("div", { class: "ap-kicker" }, `${ch.niche_name} · ${c.theme || "Every subject"}`),
           h("div", { class: "ap-state", role: "status" }, h("span", { class: "ap-dot" }), st),
           h("p", { class: "muted small" }, on ? (ch.status || "Starting…")
             : "Finds a viral topic, collects the best clips, ranks them, renders the video and posts it. All on your PC.")),
@@ -206,7 +208,7 @@ async function renderChannel(root, aid, sharedLink) {
   function planCard(o, accounts, meta) {
     const c = o.config;
     const val = { ...c };
-    const niche = h("input", { class: "input", value: c.theme, maxlength: 80, placeholder: "e.g. Instant regret moments",
+    const niche = h("input", { class: "input", value: c.theme, maxlength: 80, placeholder: "Empty = every subject",
       onfocus: () => (editing = true), onblur: () => (editing = false), oninput: () => (val.theme = niche.value) });
     const sel = (key, opts, fmt) => h("select", { class: "input", onchange: (e) => { val[key] = Number(e.target.value); editing = true; } },
       opts.map((x) => h("option", { value: x, selected: Number(c[key]) === x }, fmt(x))));
@@ -223,26 +225,38 @@ async function renderChannel(root, aid, sharedLink) {
     const save = h("button", { class: "primary-sm", onclick: async () => {
       save.disabled = true;
       try {
-        await put(api, { theme: val.theme.trim(), per_day: val.per_day, clips: val.clips, clip_seconds: val.clip_seconds,
+        const t = times.value();
+        if (!t.length || new Set(t).size !== t.length) throw new Error("Give each post its own time.");
+        await put(api, { theme: val.theme.trim(), post_times: t, clips: val.clips, clip_seconds: val.clip_seconds,
           hashtags: val.hashtags, also_post: [...chosen] });
         toast("Saved"); editing = false; draw();
       } catch (e) { toast(e.message); }
       save.disabled = false;
     } }, "Save plan");
-    return h("details", { class: "card ap-plan", open: open.plan ?? !c.theme, ontoggle: (e) => (open.plan = e.target.open) },
+    const times = timesEditor(c.post_times, () => (editing = true));
+    return h("details", { class: "card ap-plan", open: open.plan ?? !c.post_times.length, ontoggle: (e) => (open.plan = e.target.open) },
       h("summary", { class: "card-head" }, h("h2", {}, "This channel's plan"),
-        h("span", { class: "muted small" }, `${c.theme || "No subject"} · ${c.per_day}/day · ${c.clips} clips`)),
+        h("span", { class: "muted small" }, `${c.theme || "Every subject"} · ${c.post_times.length ? c.post_times.join(", ") : "no posting times"} · ${c.clips} clips`)),
       h("div", { class: "stack" },
-        field(meta.niches[c.niche].theme_label, niche, "What every video is about. Pick something with lots of viral short clips."),
-        h("div", { class: "chips" }, meta.themes.map((n) => h("button", { type: "button", class: "chip", onclick: () => { niche.value = n; val.theme = n; editing = true; } }, n))),
+        field(h("span", {}, meta.niches[c.niche].theme_label, " ", h("span", { class: "pill" }, "optional")), niche,
+          "Empty: a different subject for each Short, with more of the ones that do best on this channel. Or pick one subject to stick to."),
+        subjectsLine(o.subjects),
+        h("div", { class: "chips" }, h("button", { type: "button", class: "chip", onclick: () => { niche.value = ""; val.theme = ""; editing = true; } }, "✦ Every subject"),
+          meta.themes.map((n) => h("button", { type: "button", class: "chip", onclick: () => { niche.value = n; val.theme = n; editing = true; } }, n))),
         h("div", { class: "grid-3" },
-          field("Videos per day", sel("per_day", [1, 2, 3, 4, 5], (x) => `${x} a day`)),
           field("Clips per video", sel("clips", [4, 5, 6], (x) => `${x} clips${x === 5 ? " (best)" : ""}`), "4 to 6 works best."),
           field("Each clip plays", sel("clip_seconds", [4, 5, 7, 10], (x) => `up to ${x}s`), "Short keeps people watching.")),
+        times.el,
         h("div", { class: "field" }, h("span", { class: "field-label" }, "Also post to (optional)"), chips,
           h("span", { class: "hint" }, "Videos always go to this YouTube channel. Pick TikTok or Instagram accounts to post the same videos there too.")),
         field("Hashtags", tags),
         h("div", { class: "row end" }, save)));
+  }
+
+  function subjectsLine(subjects) {
+    if (!subjects?.length) return null;
+    return h("div", { class: "muted small" }, "Best subjects so far: ",
+      subjects.slice(0, 5).map((x, i) => [i ? " · " : "", h("b", {}, x.subject), ` ${num(x.avg_views)} avg views`]));
   }
 
   function topicsCard(o) {
@@ -290,8 +304,8 @@ async function renderChannel(root, aid, sharedLink) {
     } }, "Save links");
     return h("li", { class: "topic-row" },
       h("div", { class: "grow" }, titleView(t.title, t.highlight),
-        h("div", { class: "muted small" }, [t.origin === "ai" ? "by Claude" : t.origin === "you" ? "your topic" : "suggested",
-          t.links?.length ? `${t.links.length} clip link${t.links.length > 1 ? "s" : ""}` : `search: “${t.query}”`].join(" · ")),
+        h("div", { class: "muted small" }, [t.subject, t.origin === "ai" ? "by Claude" : t.origin === "you" ? "your topic" : "suggested",
+          t.links?.length ? `${t.links.length} clip link${t.links.length > 1 ? "s" : ""}` : `search: “${t.query}”`].filter(Boolean).join(" · ")),
         h("details", { class: "small" }, h("summary", { class: "muted" }, "Use my own clips"), linksIn, h("div", { class: "row end" }, saveLinks))),
       h("div", { class: "row" }, make, remove));
   }

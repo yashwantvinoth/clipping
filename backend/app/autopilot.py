@@ -60,10 +60,11 @@ TIPS = {
 
 DEFAULT_CFG = {
     "niche": None,          # key of NICHES, chosen when the channel is connected
-    "theme": "",            # what the channel ranks, e.g. "Cute cats"
+    "theme": "",            # what the channel ranks, e.g. "Cute cats"; empty = every subject (best performers first)
     "enabled": False,
     "review": True,         # check each video in Review before it's posted
     "per_day": 2,
+    "post_times": [],       # exact posting times, "HH:MM" on the PC's clock; per_day = how many there are
     "clips": 5,
     "clip_seconds": 7.0,
     "also_post": [],        # other accounts (TikTok / Instagram) that get the same videos
@@ -97,15 +98,36 @@ def cfg(aid: int) -> dict:
     c["clips"] = min(max(int(c["clips"] or 5), MIN_CLIPS), MAX_CLIPS)
     c["per_day"] = min(max(int(c["per_day"] or 1), 1), 10)
     c["clip_seconds"] = float(c["clip_seconds"] or 7)
+    c["post_times"] = clean_times(c["post_times"]) if c["post_times"] else []
+    if c["post_times"]:
+        c["per_day"] = len(c["post_times"])
     c["setup"] = {"done": {}, "channel": None, "brand_name": "", "email": "", **(c["setup"] or {})}
     if c["niche"] not in NICHES:
         c["niche"] = None
     return c
 
 
+def clean_times(times) -> list[str]:
+    """Validate and sort posting times like "9:00" / "17:30" into ["09:00", "17:30"]."""
+    out = set()
+    for t in times or []:
+        m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(t))
+        if not m or int(m[1]) > 23 or int(m[2]) > 59:
+            raise ValueError(f"“{t}” isn't a time. Use hours and minutes, like 17:30.")
+        out.add(f"{int(m[1]):02d}:{m[2]}")
+    if len(out) > 10:
+        raise ValueError("Up to 10 posts a day.")
+    return sorted(out)
+
+
 def save_cfg(aid: int, changes: dict) -> dict:
     _account(aid)
     c = cfg(aid)
+    if "post_times" in changes:
+        changes = {**changes, "post_times": clean_times(changes["post_times"])}
+        if not changes["post_times"]:
+            raise ValueError("Choose at least one posting time.")
+        changes["per_day"] = len(changes["post_times"])
     for k, v in changes.items():
         if k in DEFAULT_CFG and k != "setup":
             c[k] = v
@@ -180,7 +202,7 @@ def setup_view(aid: int) -> dict:
     c = cfg(aid)
     st = c["setup"]
     done = dict(st["done"])
-    if c["niche"] and c["theme"]:
+    if c["niche"]:
         done.setdefault("niche", True)
     if c["enabled"]:
         done["start"] = done.get("start") or True
@@ -264,7 +286,7 @@ def list_topics(aid: int, status: str | None = None, limit: int = 50) -> list[di
 
 
 def add_topic(aid: int, title: str, highlight: list[str] | None = None, query: str | None = None,
-              links: list[str] | None = None, origin: str = "you") -> dict:
+              links: list[str] | None = None, origin: str = "you", subject: str | None = None) -> dict:
     _account(aid)
     t, hl = format_title(title, highlight)
     key = _title_key(t)
@@ -277,7 +299,8 @@ def add_topic(aid: int, title: str, highlight: list[str] | None = None, query: s
         pos = (db.scalar("SELECT MIN(pos) FROM topics WHERE account_id=? AND status='queued'", (aid,)) or 0) - 1
     else:
         pos = (db.scalar("SELECT MAX(pos) FROM topics WHERE account_id=?", (aid,)) or 0) + 1
-    tid = db.insert("topics", account_id=aid, title=t, highlight=hl, query=q[:120], links=clean_links, status="queued",
+    subject = (subject or cfg(aid)["theme"] or "").strip()[:60] or None
+    tid = db.insert("topics", account_id=aid, subject=subject, title=t, highlight=hl, query=q[:120], links=clean_links, status="queued",
                     origin=origin, pos=pos, created=time.time(), updated=time.time())
     return topic_out(db.one("SELECT * FROM topics WHERE id=?", (tid,)))
 
@@ -319,10 +342,37 @@ TOPIC_SCHEMA = {
     "properties": {"topics": {"type": "array", "items": {
         "type": "object",
         "properties": {"title": {"type": "string"}, "highlight": {"type": "array", "items": {"type": "string"}},
-                       "search": {"type": "string"}},
-        "required": ["title", "highlight", "search"], "additionalProperties": False}}},
+                       "search": {"type": "string"}, "subject": {"type": "string"}},
+        "required": ["title", "highlight", "search", "subject"], "additionalProperties": False}}},
     "required": ["topics"], "additionalProperties": False,
 }
+
+
+def subject_stats(aid: int) -> list[dict]:
+    """How each subject has done on this channel: posted videos and average views."""
+    rows = db.all("SELECT t.subject, COUNT(DISTINCT t.id) AS videos, AVG(p.views) AS avg_views FROM topics t "
+                  "JOIN posts p ON p.clip_id=t.clip_id WHERE t.account_id=? AND p.status='posted' AND t.subject IS NOT NULL "
+                  "GROUP BY t.subject ORDER BY avg_views DESC", (aid,))
+    return [{"subject": r["subject"], "videos": r["videos"], "avg_views": round(r["avg_views"] or 0)} for r in rows]
+
+
+def pick_subjects(aid: int, count: int) -> list[str]:
+    """Subjects for the next topics of an every-subject channel: mostly the best performers, some new ones to try."""
+    stats = subject_stats(aid)
+    best = [s["subject"] for s in stats[: max(3, len(stats) // 2)] if s["avg_views"] > 0]
+    tried = {s["subject"].lower() for s in stats}
+    fresh = [t for t in THEMES if t.lower() not in tried] or THEMES[:]
+    random.shuffle(fresh)
+    out: list[str] = []
+    for i in range(count):
+        exploit = best and (i % 10) < 7  # about 70% best performers, 30% exploring
+        if exploit:
+            # weight by average views, so the very best come up most
+            weights = [max(s["avg_views"], 1) for s in stats if s["subject"] in best]
+            out.append(random.choices(best, weights=weights)[0])
+        else:
+            out.append(fresh[i % len(fresh)])
+    return out
 
 
 def _ai_topics(aid: int, theme: str, count: int, avoid: list[str]) -> list[dict]:
@@ -330,13 +380,23 @@ def _ai_topics(aid: int, theme: str, count: int, avoid: list[str]) -> list[dict]
 
     from . import ai
     good, bad = _performance_examples(aid)
+    if theme:
+        about = f"The channel is about: {theme}. Use “{theme}” as every topic's subject."
+    else:
+        stats = subject_stats(aid)
+        about = ("The channel covers every subject: give each topic a different subject (a short name like “Cute cats”). "
+                 + ("How subjects have done so far (average views): "
+                    + "; ".join(f"{s['subject']} {s['avg_views']:,}" for s in stats[:12])
+                    + ". Make about two thirds of the topics in the best-performing subjects and the rest in new subjects to try."
+                    if stats else "Nothing has been posted yet: spread the topics over the most viral kinds of short clips."))
     prompt = (
         f"My YouTube Shorts channel posts ranking videos: 4-6 viral short clips about one topic, counted down, "
-        f"under a title like “Ranking funniest instant regret moments”. The channel is about: {theme or 'viral clips (any)'}.\n\n"
+        f"under a title like “Ranking funniest instant regret moments”. {about}\n\n"
         f"Write {count} new ranking video topics that would go viral. Each needs:\n"
         f"- title: starts with “Ranking”, under 50 characters, specific and curiosity-driven, no emojis\n"
         f"- highlight: the 1-3 key words of the title to colour (copied exactly from the title)\n"
         f"- search: a short search query that finds matching viral clips on YouTube Shorts or TikTok\n"
+        f"- subject: the topic's subject in 1-3 words\n"
         + (f"\nThese did well on my channel (more like these): {'; '.join(good)}" if good else "")
         + (f"\nThese did badly (avoid this kind): {'; '.join(bad)}" if bad else "")
         + (f"\nDon't repeat these: {'; '.join(avoid[:60])}" if avoid else ""))
@@ -347,7 +407,8 @@ def _ai_topics(aid: int, theme: str, count: int, avoid: list[str]) -> list[dict]
         model=model, max_tokens=4000, messages=[{"role": "user", "content": prompt}],
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": TOPIC_SCHEMA}}, **kwargs)
     text = next((b.text for b in resp.content if b.type == "text"), "")
-    return [{"title": t["title"], "highlight": t["highlight"], "query": t["search"]} for t in json.loads(text)["topics"]]
+    return [{"title": t["title"], "highlight": t["highlight"], "query": t["search"], "subject": theme or t["subject"]}
+            for t in json.loads(text)["topics"]]
 
 
 def _template_topics(niche: str, count: int, avoid: set[str]) -> list[dict]:
@@ -361,7 +422,7 @@ def _template_topics(niche: str, count: int, avoid: set[str]) -> list[dict]:
         if _title_key(title) in avoid:
             continue
         out.append({"title": title, "highlight": [adj.replace("most ", ""), base.split()[-1]],
-                    "query": f"{adj.replace('most ', '')} {base.lower()} #shorts"})
+                    "query": f"{adj.replace('most ', '')} {base.lower()} #shorts", "subject": n})
         if len(out) >= count:
             break
     return out
@@ -369,8 +430,6 @@ def _template_topics(niche: str, count: int, avoid: set[str]) -> list[dict]:
 
 def generate_topics(aid: int, count: int = 8) -> list[dict]:
     c = cfg(aid)
-    if not c["theme"]:
-        raise ValueError("Say what this channel ranks first (its niche settings).")
     avoid = [r["title"].replace("\n", " ") for r in db.all(
         "SELECT title FROM topics WHERE account_id=? ORDER BY id DESC LIMIT 200", (aid,))]
     made, origin = [], "auto"
@@ -382,11 +441,16 @@ def generate_topics(aid: int, count: int = 8) -> list[dict]:
             db.log(f"Claude couldn't write ranking topics this time ({e}); used the built-in ideas.", level="warn",
                    kind="automation")
     if not made:
-        made = _template_topics(c["theme"], count, {_title_key(a) for a in avoid})
+        keys = {_title_key(a) for a in avoid}
+        if c["theme"]:
+            made = _template_topics(c["theme"], count, keys)
+        else:  # every subject: one built-in idea per picked subject
+            for subj in pick_subjects(aid, count):
+                made += _template_topics(subj, 1, keys | {_title_key(m["title"]) for m in made})
     out = []
     for t in made:
         try:
-            out.append(add_topic(aid, t["title"], t.get("highlight"), t.get("query"), origin=origin))
+            out.append(add_topic(aid, t["title"], t.get("highlight"), t.get("query"), origin=origin, subject=t.get("subject")))
         except ValueError:
             continue
     if out:
@@ -730,7 +794,12 @@ def _tick_channel(aid: int) -> None:
         return _say(aid, f"{backlog} videos are already scheduled. Making more once some are posted.")
     if (db.scalar("SELECT COUNT(*) FROM topics WHERE account_id=? AND status='queued'", (aid,)) or 0) < 2:
         generate_topics(aid, 8)
-    t = db.one("SELECT * FROM topics WHERE account_id=? AND status='queued' ORDER BY pos, id LIMIT 1", (aid,))
+    queued = db.all("SELECT * FROM topics WHERE account_id=? AND status='queued' ORDER BY pos, id LIMIT 20", (aid,))
+    t = queued[0] if queued else None
+    if t and not c["theme"] and t["origin"] != "you":  # every subject: don't make the same subject twice in a row
+        last = db.scalar("SELECT subject FROM topics WHERE account_id=? AND started IS NOT NULL ORDER BY started DESC LIMIT 1",
+                         (aid,))
+        t = next((q for q in queued if q["origin"] == "you" or not last or (q["subject"] or "").lower() != last.lower()), t)
     if not t:
         return _say(aid, "No topics left. Add some, or tap Suggest topics.")
     start_topic(t["id"])
@@ -759,7 +828,7 @@ def performance(aid: int | None = None, limit: int = 60) -> dict:
     where, args = ("AND t.account_id=?", [aid]) if aid else ("", [])
     rows = db.all(
         "SELECT p.id, p.platform, p.url, p.views, p.likes, p.posted_at, p.avd, p.avd_pct, p.swipe_pct, c.title, "
-        "c.duration, c.thumb, c.job_id, t.id AS topic_id, t.account_id, a.name AS channel_name, a.avatar AS channel_avatar "
+        "c.duration, c.thumb, c.job_id, t.id AS topic_id, t.account_id, t.subject, a.name AS channel_name, a.avatar AS channel_avatar "
         "FROM posts p JOIN clips c ON c.id=p.clip_id JOIN topics t ON t.clip_id=c.id "
         f"LEFT JOIN accounts a ON a.id=t.account_id WHERE p.status='posted' {where} "
         "ORDER BY p.posted_at DESC LIMIT ?", [*args, limit])
@@ -770,7 +839,7 @@ def performance(aid: int | None = None, limit: int = 60) -> dict:
         out.append(r)
     with_avd = [r["avd_pct"] for r in out if r["avd_pct"] is not None]
     with_swipe = [r["swipe_pct"] for r in out if r["swipe_pct"] is not None]
-    return {"posts": out, "tips": TIPS,
+    return {"posts": out, "tips": TIPS, "subjects": subject_stats(aid) if aid else [],
             "summary": {"posted": len(out), "views": sum(r["views"] or 0 for r in out),
                         "avg_avd_pct": round(sum(with_avd) / len(with_avd), 1) if with_avd else None,
                         "avg_swipe": round(sum(with_swipe) / len(with_swipe), 1) if with_swipe else None}}
@@ -792,6 +861,7 @@ def channel_summary(a: dict) -> dict:
     return {"id": a["id"], "name": a["name"], "handle": a.get("handle"), "avatar": a.get("avatar"),
             "followers": a.get("followers"), "account_status": a.get("status"),
             "niche": c["niche"], "niche_name": NICHES[c["niche"]]["name"] if c["niche"] else None, "theme": c["theme"],
+            "post_times": c["post_times"],
             "enabled": c["enabled"], "review": c["review"], "per_day": c["per_day"],
             "status": state.get(a["id"], {}).get("message") or ("Autopilot is off." if not c["enabled"] else "Starting…"),
             "made_today": _made_today(a["id"]), "to_review": _to_review(a["id"]),
@@ -822,5 +892,5 @@ def overview(aid: int) -> dict:
             "SELECT * FROM topics WHERE account_id=? AND status IN ('made','failed','making') ORDER BY updated DESC LIMIT 12",
             (aid,))],
         "making": making_jobs, "to_review": _to_review(aid), "made_today": _made_today(aid),
-        "post_to": post_to(aid),
+        "post_to": post_to(aid), "subjects": subject_stats(aid),
     }

@@ -424,6 +424,7 @@ class AutopilotIn(BaseModel):
     enabled: bool | None = None
     review: bool | None = None
     per_day: int | None = Field(None, ge=1, le=10)
+    post_times: list[str] | None = Field(None, max_length=10)
     clips: int | None = Field(None, ge=4, le=6)
     clip_seconds: float | None = Field(None, ge=3, le=20)
     also_post: list[int] | None = None
@@ -490,8 +491,8 @@ def autopilot_put(aid: int, body: AutopilotIn):
     before = ap.cfg(aid)
     if vals.get("enabled") and not (vals.get("niche") or before["niche"]):
         raise ValueError("Choose this channel's niche first.")
-    if vals.get("enabled") and not (vals.get("theme") or before["theme"]).strip():
-        raise ValueError("Say what this channel ranks first, so the autopilot knows what to make.")
+    if vals.get("enabled") and not (vals.get("post_times") or before["post_times"]):
+        raise ValueError("Choose how many times a day this channel posts, and at what times.")
     if "theme" in vals:
         vals["theme"] = vals["theme"].strip()
     after = ap.save_cfg(aid, vals)
@@ -505,6 +506,16 @@ def autopilot_put(aid: int, body: AutopilotIn):
         db.log(f"Turned the autopilot {'on' if after['enabled'] else 'off'} for {name}.", kind="automation", actor="you", ref=ref)
         if after["enabled"]:
             threading.Thread(target=ap.tick, daemon=True).start()
+    if before["post_times"] != after["post_times"]:
+        db.log(f"{name} now posts {len(after['post_times'])}× a day at {', '.join(after['post_times'])}.",
+               kind="automation", actor="you", ref=ref)
+        # Re-time videos already waiting to go up on this channel.
+        from . import queue
+        acct = db.one("SELECT * FROM accounts WHERE id=?", (aid,))
+        waiting = db.all("SELECT id FROM posts WHERE account_id=? AND status='scheduled' ORDER BY scheduled_at", (aid,))
+        db.execute("UPDATE posts SET scheduled_at=? WHERE account_id=? AND status='scheduled'", (4e9, aid))
+        for p in waiting:
+            db.update("posts", p["id"], scheduled_at=queue.next_slot(acct))
     if before["review"] != after["review"]:
         db.log(f"{name}: videos are now {'checked in Review before posting' if after['review'] else 'posted automatically'}.",
                kind="automation", actor="you", ref=ref)

@@ -84,7 +84,7 @@ MIGRATIONS = {
     "sources": {"backfill": "TEXT", "permission": "TEXT"},
     "clips": {"credit_name": "TEXT", "credit_url": "TEXT"},
     "posts": {"avd": "REAL", "avd_pct": "REAL", "swipe_pct": "REAL"},
-    "topics": {"account_id": "INTEGER"},
+    "topics": {"account_id": "INTEGER", "subject": "TEXT"},
 }
 
 JSON_COLS = {"data", "options", "account_ids", "backfill", "highlight", "links"}

@@ -1,6 +1,7 @@
 """Ranking-channel autopilot: topics, gathering clips, rendering, review toggle, setup checklist."""
 import shutil
 import time
+from datetime import datetime
 
 from tests.test_api import app_env, wait_done  # noqa: F401
 
@@ -123,8 +124,11 @@ def test_tick_runs_each_channel_without_review(app_env, wide_video, monkeypatch)
     tt = db.insert("accounts", platform="tiktok", remote_id="tt1", name="My TikTok", status="ok", created=time.time())
     for aid, theme in ((a1, "Cute cats"), (a2, "Sports fails")):
         c.put(f"/api/autopilot/{aid}", json={"niche": "ranking", "theme": theme, "clips": 4, "clip_seconds": 3,
-                                             "review": False, "per_day": 1})
+                                             "review": False, "post_times": ["18:30"]})
     c.put(f"/api/autopilot/{a2}", json={"also_post": [tt]})
+    assert c.put(f"/api/autopilot/{a3}", json={"niche": "ranking", "theme": "x"}).status_code == 200
+    assert c.put(f"/api/autopilot/{a3}", json={"enabled": True}).status_code == 400  # no posting times yet
+    db.execute("DELETE FROM ap_channels WHERE account_id=?", (a3,))
     for aid in (a1, a2):
         assert c.put(f"/api/autopilot/{aid}", json={"enabled": True}).json()["channel"]["enabled"] is True
     autopilot.tick()
@@ -138,6 +142,8 @@ def test_tick_runs_each_channel_without_review(app_env, wide_video, monkeypatch)
         clip = db.one("SELECT * FROM clips WHERE id=?", (m["clip_id"],))
         assert clip["status"] == "approved" and sorted(clip["account_ids"]) == sorted(want)
         assert db.scalar("SELECT account_id FROM posts WHERE clip_id=? AND platform='youtube'", (clip["id"],)) == want[0]
+        at = db.scalar("SELECT scheduled_at FROM posts WHERE clip_id=? AND platform='youtube'", (clip["id"],))
+        assert datetime.fromtimestamp(at).strftime("%H:%M") == "18:30"  # the channel's own posting time
     autopilot.tick()  # daily limit reached on both
     assert not db.scalar("SELECT COUNT(*) FROM topics WHERE status='making'")
     assert "limit" in autopilot.state[a1]["message"] and "limit" in autopilot.state[a2]["message"]
@@ -153,6 +159,30 @@ def test_tick_runs_each_channel_without_review(app_env, wide_video, monkeypatch)
     assert c.get(f"/api/performance?channel={a2}").json()["posts"] == []
     c.post(f"/api/posts/{post['id']}/swipe", json={"pct": 45})
     assert c.get("/api/performance").json()["posts"][0]["verdict"]["level"] == "bad"
+
+
+def test_posting_times_per_channel(app_env):
+    c, db = app_env["client"], app_env["db"]
+    from app import queue
+    a1 = add_youtube_account(db, "UC1")
+    assert c.put(f"/api/autopilot/{a1}", json={"post_times": ["25:00"]}).status_code == 400
+    assert c.put(f"/api/autopilot/{a1}", json={"post_times": []}).status_code == 400
+    o = c.put(f"/api/autopilot/{a1}", json={"post_times": ["21:15", "9:00", "13:30", "9:00"]}).json()
+    assert o["config"]["post_times"] == ["09:00", "13:30", "21:15"] and o["config"]["per_day"] == 3
+    acct = db.one("SELECT * FROM accounts WHERE id=?", (a1,))
+    clip = db.insert("clips", job_id="j", idx=1, title="t", status="approved", created=time.time())
+    slots = []
+    for _ in range(4):
+        t = queue.next_slot(acct)
+        slots.append(t)
+        db.insert("posts", clip_id=clip, account_id=a1, platform="youtube", status="scheduled", scheduled_at=t)
+    hm = [datetime.fromtimestamp(t).strftime("%H:%M") for t in slots]
+    assert all(x in ("09:00", "13:30", "21:15") for x in hm) and len(set(slots)) == 4 and slots == sorted(slots)
+    assert slots[3] - slots[0] < 86400 + 60  # 3 a day: the 4th goes on the next day
+    # Changing the times re-times what's waiting.
+    c.put(f"/api/autopilot/{a1}", json={"post_times": ["06:45"]})
+    got = sorted(datetime.fromtimestamp(r["scheduled_at"]).strftime("%H:%M") for r in db.all("SELECT * FROM posts"))
+    assert got == ["06:45"] * 4
 
 
 def test_setup_checklist_per_channel_and_brand_kit(app_env):
@@ -175,7 +205,32 @@ def test_setup_checklist_per_channel_and_brand_kit(app_env):
     r = c.post(f"/api/autopilot/{a1}/topics/generate").json()
     assert r["added"] >= 5 and all(t["title"].startswith("Ranking") and "\n" in t["title"] for t in r["topics"])
     assert all(t["account_id"] == a1 for t in r["topics"])
-    assert c.post(f"/api/autopilot/{a2}/topics/generate").status_code == 400  # no theme yet
+    # A channel with no subject covers every subject: a mix, each topic tagged with its subject.
+    r2 = c.post(f"/api/autopilot/{a2}/topics/generate").json()
+    subs = [t["subject"] for t in r2["topics"]]
+    assert r2["added"] >= 5 and all(subs) and len(set(subs)) >= 4
+    assert all(t["subject"] == "Cute cats" for t in r["topics"])
+
+
+def test_every_subject_channel_leans_to_best_subjects(app_env):
+    c, db = app_env["client"], app_env["db"]
+    from app import autopilot
+    a1 = add_youtube_account(db, "UC1")
+    c.put(f"/api/autopilot/{a1}", json={"niche": "ranking", "post_times": ["12:00"]})  # no subject: every subject
+    assert c.get(f"/api/autopilot/{a1}/setup").json()["done"]["niche"]
+    # Pretend some subjects were posted: Cute cats did far better than Street food.
+    for subj, views in (("Cute cats", 900000), ("Cute cats", 700000), ("Street food", 2000)):
+        clip = db.insert("clips", job_id="j", idx=1, title="t", status="approved", created=time.time())
+        db.insert("topics", account_id=a1, subject=subj, title=f"Ranking {subj}", status="made", clip_id=clip,
+                  pos=0, created=time.time(), updated=time.time(), started=time.time() - 90000)
+        db.insert("posts", clip_id=clip, account_id=a1, platform="youtube", status="posted", views=views, posted_at=time.time())
+    stats = autopilot.subject_stats(a1)
+    assert stats[0]["subject"] == "Cute cats" and stats[0]["avg_views"] == 800000
+    picks = autopilot.pick_subjects(a1, 100)
+    assert picks.count("Cute cats") > 50  # mostly the best performer
+    assert len(set(picks) - {"Cute cats", "Street food"}) >= 3  # and keeps trying new subjects
+    assert c.get(f"/api/autopilot/{a1}").json()["subjects"][0]["subject"] == "Cute cats"
+
 
 
 def test_v260_settings_move_to_first_channel(app_env):

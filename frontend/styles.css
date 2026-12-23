@@ -785,3 +785,11 @@ body[data-route="rank"] main { max-width: 1560px; }
 .niche-eg { font-size: 12px; color: var(--blue); }
 .ch-state .ap-dot { width: 9px; height: 9px; }
 .ch-card.is-on .ap-dot { background: var(--good); animation: ap-pulse 1.8s infinite; }
+.picker-sub { margin: 6px 0 0; font-size: 15px; }
+.time-list { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.time-item { display: flex; flex-direction: column; gap: 4px; }
+.time-item input[type="time"] { color-scheme: dark; }
+.subj-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.subj-row:last-child { border-bottom: 0; }
+.subj-bar { width: 30%; height: 8px; border-radius: 99px; background: var(--card-2); overflow: hidden; flex: none; }
+.subj-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--blue)); }

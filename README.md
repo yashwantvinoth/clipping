@@ -16,7 +16,7 @@ and posts it to the channel on a smart schedule. More niches will be added later
 
 | | |
 |---|---|
-| **Channels** | Connect a channel (Google asks which channel each time, so brand channels on one Google account work), then choose its niche and what it's about. Every channel has its own on/off switch, review toggle, plan, topic queue and checklist. Videos can also be cross-posted to TikTok or Instagram accounts. |
+| **Channels** | Connect a channel (Google asks which channel each time, so brand channels on one Google account work), then choose its niche, how many times a day it posts and at exactly what times. Its subject is optional: leave it empty and each Short gets a different subject, with more videos for the subjects that do best on that channel. Every channel has its own on/off switch, review toggle, plan, topic queue and checklist. Videos can also be cross-posted to TikTok or Instagram accounts. |
 | **Setup guide** | Per channel, step by step: pick a niche, aged or new channel, a 2-day warm-up, check feature eligibility, brand the channel (name ideas, a profile-picture prompt, a ready-made description with copyright note). |
 | **Autopilot** | On/off switch, videos per day, clips per video. Keeps a topic queue (written by Claude if you add a key, built-in ideas otherwise, or your own), searches Shorts for the most-viewed clips (or uses links you give it), picks the best few seconds of each, and renders the video. |
 | **The format** | Two-line title with its key words in colour, the clip under the title, #N badge (gold for #1), a countdown list that fills in, a name for each clip and the creator credited. Opens with a strong clip and ends on the most-viewed one as #1. |
