@@ -139,6 +139,15 @@ async function renderChannel(root, aid, sharedLink) {
         }, "Check videos before posting"),
         h("span", { class: "hint" }, c.review ? "Each finished video waits in Review. Approve it, or edit it in the video editor first."
           : "Finished videos go straight onto the posting schedule.")),
+      h("div", { class: "ap-review" },
+        toggle(c.early_upload, async (v) => {
+          await put(api, { early_upload: v });
+          toast(v ? "Videos will upload ahead of time and go public at their posting time" : "Videos will upload at their posting time");
+          draw();
+        }, "Upload early (PC can be off at posting time)"),
+        h("span", { class: "hint" }, c.early_upload
+          ? "Each video uploads as soon as it's ready, set to go public at its posting time. YouTube publishes it even if this PC is off. Once uploaded, change or delete it in YouTube Studio."
+          : "Videos upload at their posting time, so this PC has to be on then.")),
       h("div", { class: "tiles ap-tiles" },
         tile("Made today", `${o.made_today}/${c.per_day}`),
         tile("To check", num(o.to_review), "#queue", o.to_review ? "accent" : ""),

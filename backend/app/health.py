@@ -123,6 +123,13 @@ def check_channel(a: dict) -> list[dict]:
         out.append(_c(k + "priv", "warn", f"{name}: {private} video{'s' if private > 1 else ''} went up private",
                       "Google keeps uploads private until your Google Cloud app passes its free audit. Switch them to "
                       "public in YouTube Studio meanwhile.", None))
+    early = db.all("SELECT scheduled_at FROM posts WHERE account_id=? AND status='posted' AND privacy='scheduled' "
+                   "AND scheduled_at>? ORDER BY scheduled_at", (aid, time.time()))
+    if early:
+        out.append(_c(k + "early", "ok", f"{name}: {len(early)} video{'s' if len(early) > 1 else ''} uploaded early",
+                      "YouTube makes " + ("it" if len(early) == 1 else "them") + " public at "
+                      + ", ".join(time.strftime("%a %H:%M", time.localtime(e["scheduled_at"])) for e in early[:5])
+                      + ", even if this PC is off."))
     nxt = db.one("SELECT scheduled_at FROM posts WHERE account_id=? AND status='scheduled' ORDER BY scheduled_at LIMIT 1", (aid,))
     if nxt:
         out.append(_c(k + "next", "info", f"{name}: next upload {time.strftime('%a %H:%M', time.localtime(nxt['scheduled_at']))}"))

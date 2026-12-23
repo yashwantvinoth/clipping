@@ -435,6 +435,7 @@ class AutopilotIn(BaseModel):
     post_times: list[str] | None = Field(None, max_length=10)
     clips: int | None = Field(None, ge=4, le=6)
     clip_source: Literal["tiktok", "youtube"] | None = None
+    early_upload: bool | None = None
     clip_seconds: float | None = Field(None, ge=3, le=20)
     also_post: list[int] | None = None
     hashtags: str | None = Field(None, max_length=300)

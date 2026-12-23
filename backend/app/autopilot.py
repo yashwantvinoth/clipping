@@ -67,6 +67,7 @@ DEFAULT_CFG = {
     "post_times": [],       # exact posting times, "HH:MM" on the PC's clock; per_day = how many there are
     "clips": 5,
     "clip_seconds": 7.0,
+    "early_upload": False,  # upload ahead of time, set to go public at the posting time (PC can be off then)
     "clip_source": "tiktok",  # where to look for clips: "tiktok" (then YouTube Shorts if short) or "youtube"
     "also_post": [],        # other accounts (TikTok / Instagram) that get the same videos
     "hashtags": "#shorts #ranking #viral",

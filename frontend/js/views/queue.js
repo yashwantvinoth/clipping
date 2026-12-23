@@ -98,7 +98,8 @@ export async function render(root, params) {
           status === "scheduled" ? (p.status === "scheduled" ? when(p.scheduled_at) : p.status === "posting" ? "Uploading…" : "Processing on " + p.platform)
             : status === "posted" ? when(p.posted_at) : (p.error || "Failed")),
         p.privacy === "private" || p.privacy === "SELF_ONLY" ? h("div", { class: "small warn-text" }, "Posted as private. The platform hasn't approved your developer app yet.") : null,
-        p.privacy === "draft" ? h("div", { class: "small muted" }, "In your TikTok drafts. Open TikTok to post it.") : null),
+        p.privacy === "draft" ? h("div", { class: "small muted" }, "In your TikTok drafts. Open TikTok to post it.") : null,
+        p.privacy === "scheduled" ? h("div", { class: "small muted" }, "Uploaded early. YouTube makes it public at the time above.") : null),
       status === "posted" ? h("div", { class: "post-stats" }, h("b", {}, num(p.views)), h("span", { class: "muted small" }, "views")) : null,
       h("div", { class: "row" }, ...actions(p, status)));
     return row;

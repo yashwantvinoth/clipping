@@ -83,7 +83,8 @@ def delete_video(account: dict, video_id: str) -> bool:
     return True
 
 
-def upload(account: dict, video: Path, title: str, caption: str) -> dict:
+def upload(account: dict, video: Path, title: str, caption: str, publish_at: float | None = None) -> dict:
+    """Upload a Short. With publish_at it goes up private now and YouTube makes it public at that time by itself."""
     title = clean_title(title, 95)
     if "#shorts" not in (title + caption).lower():
         caption = (caption + "\n\n#Shorts").strip()
@@ -91,6 +92,8 @@ def upload(account: dict, video: Path, title: str, caption: str) -> dict:
         "snippet": {"title": title or "Clip", "description": caption[:4900], "categoryId": "22"},
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
     }
+    if publish_at:
+        meta["status"].update(privacyStatus="private", publishAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(publish_at)))
     size = video.stat().st_size
     with client(timeout=600) as c:
         r = c.post("https://www.googleapis.com/upload/youtube/v3/videos",
@@ -105,12 +108,20 @@ def upload(account: dict, video: Path, title: str, caption: str) -> dict:
             r = c.put(loc, content=f.read(), headers={"Content-Type": "video/mp4"})
         d = expect(r, "Uploading to YouTube")
     vid = d["id"]
-    privacy = d.get("status", {}).get("privacyStatus", "public")
+    st = d.get("status", {})
+    privacy = st.get("privacyStatus", "public")
+    if publish_at and privacy == "private" and st.get("publishAt"):
+        privacy = "scheduled"  # YouTube will make it public at publishAt
     return {"status": "posted", "remote_id": vid, "url": f"https://youtube.com/shorts/{vid}", "privacy": privacy}
 
 
 def poll(account: dict, post: dict) -> dict:  # YouTube posts are finished as soon as the upload is
     return {"status": "posted"}
+
+
+def _privacy(st: dict) -> str | None:
+    p = st.get("privacyStatus")
+    return "scheduled" if p == "private" and st.get("publishAt") else p
 
 
 def stats(account: dict, posts: list[dict]) -> dict:
@@ -119,7 +130,7 @@ def stats(account: dict, posts: list[dict]) -> dict:
     by_id = {p["remote_id"]: p["id"] for p in posts if p.get("remote_id")}
     with client() as c:
         for i in range(0, len(ids), 50):
-            d = expect(c.get(f"{API}/videos", params={"part": "statistics", "id": ",".join(ids[i:i + 50])},
+            d = expect(c.get(f"{API}/videos", params={"part": "statistics,status", "id": ",".join(ids[i:i + 50])},
                              headers=_h(account)), "Reading YouTube stats")
             found = set()
             for it in d.get("items", []):
@@ -127,6 +138,8 @@ def stats(account: dict, posts: list[dict]) -> dict:
                 found.add(it["id"])
                 out[by_id[it["id"]]] = {"views": int(s.get("viewCount", 0)), "likes": int(s.get("likeCount", 0)),
                                         "comments": int(s.get("commentCount", 0)), "shares": 0}
+                if _privacy(it.get("status", {})):
+                    out[by_id[it["id"]]]["privacy"] = _privacy(it["status"])
             for vid in ids[i:i + 50]:
                 if vid not in found:
                     out[by_id[vid]] = {"deleted": True}

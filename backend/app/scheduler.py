@@ -65,10 +65,27 @@ def _fail(post: dict, account: dict, e: Exception) -> None:
                       "#queue?tab=failed")
 
 
+EARLY_MIN = 20 * 60  # an early upload needs at least this long before its time; closer than that, post normally
+EARLY_MAX = 6 * 86400
+
+
+def _early(account_id: int) -> bool:
+    from . import autopilot
+    try:
+        return bool(autopilot.cfg(account_id).get("early_upload"))
+    except Exception:  # noqa: BLE001  (not a YouTube channel)
+        return False
+
+
 def post_due() -> None:
-    due = db.all("SELECT * FROM posts WHERE status='scheduled' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 5",
-                 (time.time(),))
+    now = time.time()
+    due = db.all("SELECT * FROM posts WHERE status='scheduled' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 5", (now,))
+    # Early upload: send YouTube videos ahead of time, set to go public at their time, so the PC can be off then.
+    ahead = db.all("SELECT * FROM posts WHERE status='scheduled' AND platform='youtube' AND scheduled_at>? AND scheduled_at<? "
+                   "ORDER BY scheduled_at LIMIT 20", (now + EARLY_MIN, now + EARLY_MAX))
+    due += [p for p in ahead if _early(p["account_id"])][:3]
     for post in due:
+        early = post["scheduled_at"] > now + EARLY_MIN / 2
         account = db.one("SELECT * FROM accounts WHERE id=?", (post["account_id"],))
         clip = db.one("SELECT * FROM clips WHERE id=?", (post["clip_id"],))
         if not account or not clip:
@@ -83,14 +100,18 @@ def post_due() -> None:
                ref=f"post:{post['id']}", platform=account["platform"])
         try:
             account = fresh(account)
-            res = platform(account["platform"]).upload(account, path, clip["title"] or "", clip["caption"] or "")
+            plat = platform(account["platform"])
+            if early:
+                res = plat.upload(account, path, clip["title"] or "", clip["caption"] or "", publish_at=post["scheduled_at"])
+            else:
+                res = plat.upload(account, path, clip["title"] or "", clip["caption"] or "")
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             _fail(post, account, e)
             continue
         res.setdefault("status", "posted")
         if res["status"] == "posted":
-            res["posted_at"] = time.time()
+            res["posted_at"] = post["scheduled_at"] if early and res.get("privacy") == "scheduled" else time.time()
         db.update("posts", post["id"], error=None, **{k: v for k, v in res.items()
                                                       if k in ("status", "remote_id", "publish_id", "url",
                                                                "privacy", "posted_at")})
@@ -106,6 +127,12 @@ def _log_posted(post_id: int) -> None:
         note = " (posted as private: the platform hasn't approved your developer app yet)"
     elif p["privacy"] == "draft":
         note = " (sent to your TikTok drafts: open TikTok to post it)"
+    if p["privacy"] == "scheduled":
+        at = time.strftime("%a %H:%M", time.localtime(p["scheduled_at"]))
+        db.log(f"Uploaded “{p['title']}” early to {p['account_name']}: YouTube makes it public at {at}, even if this PC "
+               "is off then.", kind="post", ref=f"post:{post_id}", platform=p["platform"],
+               detail={"url": p["url"], "privacy": p["privacy"]})
+        return
     db.log(f"Posted “{p['title']}” to {p['account_name']} on {db.pname(p['platform'])}{note}.", kind="post",
            ref=f"post:{post_id}", platform=p["platform"], detail={"url": p["url"], "privacy": p["privacy"]})
     notify.notify("posted", f"Posted to {db.pname(p['platform'])}", f"“{p['title']}” on {p['account_name']}{note}.",
@@ -200,7 +227,8 @@ def collect_stats(force: bool = False) -> None:
                     mark_deleted(pid, actor="system")
                     res.pop(pid)
                     continue
-                db.update("posts", pid, stats_at=now, **s)
+                privacy = s.pop("privacy", None)
+                db.update("posts", pid, stats_at=now, **s, **({"privacy": privacy} if privacy else {}))
                 db.insert("stats", post_id=pid, at=now, **s)
             ret = getattr(platform(a["platform"]), "retention", None)
             if ret:
