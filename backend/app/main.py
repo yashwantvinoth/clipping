@@ -115,6 +115,13 @@ def health():
             "setup_done": bool(db.scalar("SELECT value FROM settings WHERE key='setup_done'"))}
 
 
+@app.get("/api/checkup", dependencies=auth)
+def checkup(search: bool = True):
+    """“Check everything”: is the Autopilot able to run, find clips and post? Says what to fix."""
+    from . import health as checks
+    return checks.run(search=search)
+
+
 def _device(request: Request) -> str:
     ua = request.headers.get("user-agent", "")
     for name in ("iPhone", "iPad", "Android", "Windows", "Macintosh", "Linux"):

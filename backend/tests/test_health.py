@@ -1,0 +1,40 @@
+import time
+
+from tests.test_api import app_env  # noqa: F401
+
+
+def test_checkup_reports_problems_plainly(app_env, monkeypatch):  # noqa: F811
+    from app import autopilot, scheduler, settings
+    from app.platforms import youtube
+    c, db = app_env["client"], app_env["db"]
+    monkeypatch.setattr(autopilot, "search_tiktok", lambda q, limit=30: [])  # TikTok blocked
+    monkeypatch.setattr(autopilot, "search", lambda q, limit=30: [{"id": "youtube:a"}])
+    monkeypatch.setattr(scheduler, "fresh", lambda a: a)
+    monkeypatch.setattr(youtube, "profile", lambda a: {"name": a["name"]})
+
+    r = c.get("/api/checkup").json()
+    keys = {x["key"]: x for x in r["checks"]}
+    assert r["level"] == "error" and keys["nochan"]["fix"] == "#home"
+    assert keys["engine"]["level"] == "error"  # no scheduler in tests
+    assert keys["search_tiktok"]["level"] == "warn" and "YouTube Shorts instead" in keys["search_tiktok"]["detail"]
+    assert keys["search_youtube"]["level"] == "ok"
+
+    aid = db.insert("accounts", platform="youtube", remote_id="UC1", name="IRO", status="ok", created=time.time())
+    c.put(f"/api/autopilot/{aid}", json={"niche": "ranking", "post_times": ["18:00"]})
+    c.put(f"/api/autopilot/{aid}", json={"enabled": True})
+    db.insert("posts", clip_id=0, account_id=aid, platform="youtube", status="failed", scheduled_at=time.time(),
+              error="The request cannot be completed because you have exceeded your quota.")
+    settings.set_many({"automation_enabled": False})
+    r = c.get("/api/checkup?search=false").json()
+    keys = {x["key"]: x for x in r["checks"]}
+    assert keys["master"]["level"] == "error"
+    assert keys[f"ch{aid}auth"]["level"] == "ok"
+    assert keys[f"ch{aid}on"]["level"] == "ok" and "18:00" in keys[f"ch{aid}on"]["detail"]
+    assert keys[f"ch{aid}post"]["level"] == "error" and "quota" in keys[f"ch{aid}post"]["detail"]
+    assert "search_tiktok" not in keys
+    assert [x["level"] for x in r["checks"]] == sorted((x["level"] for x in r["checks"]),
+                                                      key=["error", "warn", "info", "ok"].index)
+
+    monkeypatch.setattr(youtube, "profile", lambda a: (_ for _ in ()).throw(RuntimeError("Token revoked.")))
+    keys = {x["key"]: x for x in c.get("/api/checkup?search=false").json()["checks"]}
+    assert keys[f"ch{aid}auth"]["level"] == "error" and keys[f"ch{aid}auth"]["fix"] == "#accounts"

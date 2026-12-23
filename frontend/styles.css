@@ -794,3 +794,17 @@ body[data-route="rank"] main { max-width: 1560px; }
 .subj-bar { width: 30%; height: 8px; border-radius: 99px; background: var(--card-2); overflow: hidden; flex: none; }
 .subj-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--blue)); }
 .danger-zone { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+
+/* Check everything */
+.check-head { font-weight: 700; font-size: 17px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); }
+.check-head.ok, .check-head.info { border-color: rgba(46, 204, 113, .5); background: rgba(46, 204, 113, .08); }
+.check-head.warn { border-color: rgba(255, 170, 40, .55); background: rgba(255, 170, 40, .08); }
+.check-head.error { border-color: rgba(255, 80, 80, .6); background: rgba(255, 80, 80, .08); }
+.check-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
+.check-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, .03); }
+.check-row.error { background: rgba(255, 80, 80, .08); }
+.check-row.warn { background: rgba(255, 170, 40, .07); }
+.check-ico { flex: none; width: 22px; }
+.check-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.check-wait { height: 4px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent, #ff8a1f), transparent); background-size: 200% 100%; animation: checkwait 1.2s linear infinite; }
+@keyframes checkwait { from { background-position: 200% 0; } to { background-position: -200% 0; } }

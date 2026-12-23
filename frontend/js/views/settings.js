@@ -1,3 +1,4 @@
+import { openCheckup } from "../checkup.js";
 import { auth, get, openExternal, post, put } from "../api.js";
 import { badge, closeModal, copy, field, h, modal, toast, toggle } from "../ui.js";
 
@@ -210,6 +211,9 @@ export async function render(root, params) {
     h("p", { class: "muted small" }, `ZofaxClipping version ${window.ZOFAX_VERSION || "?"}`),
     h("button", { class: "ghost", onclick: () => { auth.clear(); location.reload(); } }, "Sign out on this device")));
 
+  sections.unshift(h("section", { class: "card stack", id: "checkup" }, h("h2", {}, "Check everything"),
+    h("p", { class: "muted small" }, "Tests the background engine, each channel's connection and plan, and whether clips can be found on TikTok and YouTube, and tells you what to fix."),
+    h("button", { class: "primary", onclick: openCheckup }, "🩺 Run the check")));
   const wipeBox = h("section", { class: "card stack danger-zone", id: "wipe" });
   sections.push(wipeBox);
   drawWipe(wipeBox);

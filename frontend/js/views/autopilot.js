@@ -1,3 +1,4 @@
+import { openCheckup } from "../checkup.js";
 // Autopilot: every connected YouTube channel runs on its own, in its own niche.
 // #home lists the channels; #home?channel=<id> is one channel's control room.
 import { del, get, patch, post, put, withToken } from "../api.js";
@@ -43,7 +44,8 @@ async function renderList(root, sharedLink) {
           h("div", { class: "ap-state" }, chans.length ? `${chans.length} channel${chans.length > 1 ? "s" : ""}` : "No channels yet"),
           h("p", { class: "muted small" }, "Connect as many YouTube channels as you like, on one Google account or several. "
             + "Each one gets its own niche, topics and schedule, and runs by itself."))),
-      h("div", { class: "row" }, meta.youtube_ready ? connect : h("a", { class: "button primary-sm", href: "#accounts" }, "Set up YouTube first →")))];
+      h("div", { class: "row" }, meta.youtube_ready ? connect : h("a", { class: "button primary-sm", href: "#accounts" }, "Set up YouTube first →"),
+        h("button", { class: "ghost sm", onclick: openCheckup }, "🩺 Check everything")))];
     if (sharedLink) {
       kids.push(h("div", { class: "banner" }, h("div", {}, h("b", {}, "Pick a channel "), "to add the shared clip to one of its topics.")));
     }
@@ -199,7 +201,8 @@ async function renderChannel(root, aid, sharedLink) {
         ch.niche ? h("button", { class: "chip", title: "Change niche", onclick: () => nichePicker(ch, meta, () => draw()) }, ch.niche_name, " ✎") : null),
       others.length ? h("select", { class: "input sm", "aria-label": "Switch channel", onchange: (e) => go(`#home?channel=${e.target.value}`) },
         h("option", { value: aid, selected: true }, "Switch channel…"), others.map((x) => h("option", { value: x.id }, x.name))) : null,
-      h("button", { class: "ghost sm", onclick: () => connectYouTube((id) => id && go(`#home?channel=${id}`)) }, "+ Channel"));
+      h("button", { class: "ghost sm", onclick: () => connectYouTube((id) => id && go(`#home?channel=${id}`)) }, "+ Channel"),
+      h("button", { class: "ghost sm", onclick: openCheckup }, "🩺 Check everything"));
   }
   function tile(label, value, href, cls = "") {
     return h(href ? "a" : "div", { class: `tile ${cls}`, href }, h("span", { class: "tile-value" }, value), h("span", { class: "tile-label" }, label));
